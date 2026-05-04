@@ -870,7 +870,7 @@ function FlowEditor() {
 
   return (
     <div
-      className="w-full h-full"
+      style={{ width: '100%', height: '100%' }}
       ref={reactFlowWrapper}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -923,7 +923,7 @@ function FlowEditor() {
         {/* Zoom controls in bottom-left */}
         <Controls
           showInteractive={false}
-          className="!bg-black/80 !border-white/20"
+          style={{ background: 'rgba(0,0,0,0.8)', border: '1px solid rgba(255,255,255,0.2)' }}
         />
 
         {/* Minimap in bottom-right */}
@@ -931,7 +931,7 @@ function FlowEditor() {
           <MiniMap
             nodeColor="#aaa"
             maskColor="rgba(0,0,0,0.5)"
-            className="!bg-black/80 !border-white/20"
+            style={{ background: 'rgba(0,0,0,0.8)', border: '1px solid rgba(255,255,255,0.2)' }}
           />
         )}
       </ReactFlow>

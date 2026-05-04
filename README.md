@@ -1,16 +1,43 @@
-# React + Vite
+# vNodes
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+An infinite-canvas node-based flowchart and thought-mapping tool with a space-themed dark glassmorphism UI.
 
-Currently, two official plugins are available:
+![React](https://img.shields.io/badge/React-19-61dafb?logo=react&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-7-646cff?logo=vite&logoColor=white)
+![License](https://img.shields.io/badge/License-MIT-green)
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
+## Features
 
-## React Compiler
+- **Infinite Canvas** — pan, zoom, and build without limits
+- **Custom Nodes** — resizable, inline-editable, with macOS-style window controls
+- **Path Highlighting** — BFS-powered path finding between any two nodes
+- **Auto Arrange** — one-click dagre-based tree layout
+- **Minimize/Collapse** — collapse a node and its entire sub-tree
+- **Script Panel** — raw JSON editor for the graph, with smart state restoration
+- **Import/Export** — save and load your flowcharts as `.json` files
+- **Undo/Redo** — `Ctrl+Z` / `Ctrl+Y` with debounced snapshots
+- **Context Menus** — right-click for node/canvas actions, `Ctrl+Right-Click` for instant node creation
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Quick Start
 
-## Expanding the ESLint configuration
+```bash
+# Install dependencies
+npm install
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+# Start dev server
+npm run dev
+```
+
+## Deployment
+
+Deployed automatically to **GitHub Pages** on push to `main` via GitHub Actions.
+
+## Tech Stack
+
+| Layer     | Technology            |
+|-----------|-----------------------|
+| Framework | React 19 (Vite)       |
+| Canvas    | @xyflow/react         |
+| Styling   | Vanilla CSS           |
+| Icons     | lucide-react          |
+| Layout    | dagre                 |

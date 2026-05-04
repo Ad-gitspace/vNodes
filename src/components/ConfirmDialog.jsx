@@ -35,9 +35,9 @@ export default function ConfirmDialog({
       */}
             <div className="confirm-dialog" onClick={(e) => e.stopPropagation()}>
                 {/* Warning icon */}
-                <div className="flex justify-center mb-4">
+                <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '16px' }}>
                     <AlertTriangle
-                        className="text-yellow-500"
+                        color="#eab308"
                         size={48}
                     />
                 </div>
