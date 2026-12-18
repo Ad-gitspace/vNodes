@@ -101,17 +101,20 @@ const initialEdges = [
  * FlowEditor - The main canvas component
  * Wrapped in ReactFlowProvider for access to React Flow instance
  */
-function FlowEditor() {
+function FlowEditor({ savedStateRef }) {
   // ═══════════════════════════════════════════
   // STATE MANAGEMENT
   // ═══════════════════════════════════════════
 
-  // Nodes and edges state (React Flow hooks)
-  const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
-  const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
+  // Nodes and edges state (React Flow hooks, restored across page switches)
+  const [nodes, setNodes, onNodesChange] = useNodesState(
+    savedStateRef?.current?.nodes ?? initialNodes
+  );
+  const [edges, setEdges, onEdgesChange] = useEdgesState(
+    savedStateRef?.current?.edges ?? initialEdges
+  );
 
   // UI state
-  const [activeProduct, setActiveProduct] = useState('canvas');
   const [isPathMode, setIsPathMode] = useState(false);        // Path selection mode toggle
   const [isFullscreen, setIsFullscreen] = useState(false);    // Fullscreen state
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);  // Clear all dialog
@@ -190,10 +193,29 @@ function FlowEditor() {
     setEdges(next.edges);
   }, [setNodes, setEdges]);
 
+  // Preserve Canvas state across page navigation without keeping both pages mounted
+  useEffect(() => {
+    if (!savedStateRef) return;
+    savedStateRef.current = {
+      nodes,
+      edges,
+      viewport: savedStateRef.current?.viewport || null,
+    };
+  }, [nodes, edges, savedStateRef]);
+
+  useEffect(() => {
+    const vp = savedStateRef?.current?.viewport;
+    if (vp) {
+      setTimeout(() => {
+        reactFlowInstance.setViewport(vp, { duration: 0 });
+      }, 20);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Keyboard shortcuts for undo / redo
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (activeProduct !== 'canvas') return;
       // Let browser handle Ctrl+Z/Y natively when user is typing
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -210,7 +232,7 @@ function FlowEditor() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeProduct, undo, redo]);
+  }, [undo, redo]);
 
   // ═══════════════════════════════════════════
   // FULLSCREEN HANDLING
@@ -924,46 +946,40 @@ function FlowEditor() {
   // ═══════════════════════════════════════════
 
   return (
-    <div style={{ width: '100%', height: '100%', position: 'relative' }}>
-      {/* Top-left workspace switcher */}
-      <ProductTabs
-        activeProduct={activeProduct}
-        onSelectProduct={setActiveProduct}
-      />
-
-      {/* Active Canvas Workspace (kept mounted to preserve viewport & ReactFlow state) */}
-      <div
-        style={{
-          width: '100%',
-          height: '100%',
-          position: 'absolute',
-          inset: 0,
-          visibility: activeProduct === 'canvas' ? 'visible' : 'hidden',
-          pointerEvents: activeProduct === 'canvas' ? 'auto' : 'none',
-        }}
-        ref={reactFlowWrapper}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          // Ctrl + right-click anywhere = create a new node at cursor position
-          if (e.ctrlKey) {
-            addNodeOnCanvas(e.clientX, e.clientY);
+    <div
+      style={{ width: '100%', height: '100%', position: 'relative' }}
+      ref={reactFlowWrapper}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        // Ctrl + right-click anywhere = create a new node at cursor position
+        if (e.ctrlKey) {
+          addNodeOnCanvas(e.clientX, e.clientY);
+        }
+        // Plain right-click: canvas menu handled by ReactFlow onPaneContextMenu
+      }}
+    >
+      {/* Main React Flow Canvas */}
+      <ReactFlow
+        nodes={nodes}
+        edges={edges}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onConnect={onConnect}
+        onConnectEnd={onConnectEnd}
+        onNodeClick={onNodeClick}
+        onNodeContextMenu={onNodeContextMenu}
+        onPaneContextMenu={onPaneContextMenu}
+        onMoveEnd={(_, viewport) => {
+          if (savedStateRef) {
+            savedStateRef.current = {
+              nodes,
+              edges,
+              viewport,
+            };
           }
-          // Plain right-click: canvas menu handled by ReactFlow onPaneContextMenu
         }}
-      >
-        {/* Main React Flow Canvas */}
-        <ReactFlow
-          nodes={nodes}
-          edges={edges}
-          onNodesChange={onNodesChange}
-          onEdgesChange={onEdgesChange}
-          onConnect={onConnect}
-          onConnectEnd={onConnectEnd}
-          onNodeClick={onNodeClick}
-          onNodeContextMenu={onNodeContextMenu}
-          onPaneContextMenu={onPaneContextMenu}
-          nodeTypes={nodeTypes}
-        fitView
+        nodeTypes={nodeTypes}
+        fitView={!savedStateRef?.current?.viewport}
         fitViewOptions={{ padding: 1, minZoom: 0.1, maxZoom: 1 }}
         // Customize default edge appearance
         defaultEdgeOptions={{
@@ -1008,7 +1024,7 @@ function FlowEditor() {
       </ReactFlow>
 
       {/* Empty Canvas Prompt */}
-      {activeProduct === 'canvas' && nodes.length === 0 && (
+      {nodes.length === 0 && (
         <div className="empty-canvas-overlay">
           <div className="empty-canvas-card">
             <span className="empty-canvas-label">EMPTY GRAPH</span>
@@ -1032,21 +1048,19 @@ function FlowEditor() {
       )}
 
       {/* Draggable / Collapsible Canvas Toolbar */}
-      {activeProduct === 'canvas' && (
-        <Toolbar
-          isPathMode={isPathMode}
-          onTogglePathMode={togglePathMode}
-          isFullscreen={isFullscreen}
-          onToggleFullscreen={toggleFullscreen}
-          onAutoArrange={autoArrange}
-          onExport={handleExport}
-          onImport={handleImport}
-          onClearAll={handleClearAll}
-          onOpenScript={() => setShowScriptPanel(true)}
-          onAddNode={addNodeAtCenter}
-          nodeCount={nodes.length}
-        />
-      )}
+      <Toolbar
+        isPathMode={isPathMode}
+        onTogglePathMode={togglePathMode}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={toggleFullscreen}
+        onAutoArrange={autoArrange}
+        onExport={handleExport}
+        onImport={handleImport}
+        onClearAll={handleClearAll}
+        onOpenScript={() => setShowScriptPanel(true)}
+        onAddNode={addNodeAtCenter}
+        nodeCount={nodes.length}
+      />
 
       {/* Context Menu (shown on right-click) */}
       {contextMenu && (
@@ -1138,27 +1152,48 @@ function FlowEditor() {
           cancelText="Cancel"
         />
       )}
-      </div>
-
-      {/* Upcoming Product Tab (WIP) */}
-      {activeProduct === 'node-chat' && (
-        <NodeChatWorkspace
-          onBackToCanvas={() => setActiveProduct('canvas')}
-          nodeCount={nodes.length}
-        />
-      )}
     </div>
   );
 }
 
+function getPageFromHash() {
+  if (typeof window === 'undefined') return 'canvas';
+  return window.location.hash === '#/node-chat' ? 'node-chat' : 'canvas';
+}
+
 /**
- * App - Root component
- * Wraps FlowEditor in ReactFlowProvider for context access
+ * App - Root page router separating Canvas (#/canvas) and Node Chat (#/node-chat).
+ * Only the active page is mounted at any time so neither workspace's DOM or styles coincide.
  */
 export default function App() {
+  const [activePage, setActivePage] = useState(getPageFromHash);
+  const canvasStateRef = useRef(null);
+
+  useEffect(() => {
+    const onHashChange = () => setActivePage(getPageFromHash());
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const navigateToPage = useCallback((page) => {
+    const targetHash = page === 'node-chat' ? '#/node-chat' : '#/canvas';
+    if (window.location.hash !== targetHash) {
+      window.location.hash = targetHash;
+    }
+    setActivePage(page === 'node-chat' ? 'node-chat' : 'canvas');
+  }, []);
+
   return (
-    <ReactFlowProvider>
-      <FlowEditor />
-    </ReactFlowProvider>
+    <div style={{ width: '100%', height: '100%', position: 'relative' }}>
+      <ProductTabs activeProduct={activePage} onSelectProduct={navigateToPage} />
+
+      {activePage === 'canvas' ? (
+        <ReactFlowProvider>
+          <FlowEditor savedStateRef={canvasStateRef} />
+        </ReactFlowProvider>
+      ) : (
+        <NodeChatWorkspace onBackToCanvas={() => navigateToPage('canvas')} />
+      )}
+    </div>
   );
 }

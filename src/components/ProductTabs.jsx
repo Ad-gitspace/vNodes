@@ -17,7 +17,7 @@ export default function ProductTabs({ activeProduct, onSelectProduct }) {
             id: 'node-chat',
             label: 'Node Chat',
             icon: MessageSquareCode,
-            badge: 'WIP',
+            badge: 'AI',
         },
     ];
 
