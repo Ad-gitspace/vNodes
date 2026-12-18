@@ -47,7 +47,7 @@ export default function ContextMenu({
         <>
             {/* Invisible backdrop — click outside to close */}
             <div
-                className="fixed inset-0 z-[999]"
+                className="context-menu-backdrop"
                 onClick={onClose}
                 onContextMenu={(e) => { e.preventDefault(); onClose(); }}
             />

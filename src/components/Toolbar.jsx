@@ -1,12 +1,13 @@
 /**
  * ============================================
  * TOOLBAR COMPONENT
- * Minimal yet useful toolbar with icon buttons
+ * Draggable, collapsible, responsive canvas toolbar
  * ============================================
  */
 
-import { useRef } from 'react';
+import { useRef, useState, useEffect, useCallback } from 'react';
 import {
+    Plus,
     MousePointer2,
     Maximize,
     Minimize,
@@ -15,29 +16,24 @@ import {
     Upload,
     Trash2,
     Code2,
+    GripVertical,
+    ChevronsLeft,
+    ChevronsRight,
 } from 'lucide-react';
 
-/**
- * Toolbar - Top navigation bar with action buttons
- * 
- * Buttons (left to right):
- * 1. Select Path Mode - Toggle recursive selection
- * 2. Full Screen - Toggle browser fullscreen
- * 3. Auto Arrange - Organize nodes into tree
- * 4. Save - Export graph to JSON
- * 5. Load - Import graph from JSON
- * 6. Clear All - Delete all nodes (with confirmation)
- * 
- * @param {Object} props
- * @param {boolean} props.isPathMode - Whether path selection mode is active
- * @param {Function} props.onTogglePathMode - Toggle path selection mode
- * @param {boolean} props.isFullscreen - Current fullscreen state
- * @param {Function} props.onToggleFullscreen - Toggle fullscreen
- * @param {Function} props.onAutoArrange - Trigger auto-arrange
- * @param {Function} props.onExport - Trigger export
- * @param {Function} props.onImport - Handle file import
- * @param {Function} props.onClearAll - Trigger clear all dialog
- */
+const EDGE_MARGIN = 12;
+
+function clampToolbarPosition(x, y, el) {
+    if (!el) return { x, y };
+    const rect = el.getBoundingClientRect();
+    const maxX = Math.max(EDGE_MARGIN, window.innerWidth - rect.width - EDGE_MARGIN);
+    const maxY = Math.max(EDGE_MARGIN, window.innerHeight - rect.height - EDGE_MARGIN);
+    return {
+        x: Math.min(Math.max(EDGE_MARGIN, x), maxX),
+        y: Math.min(Math.max(EDGE_MARGIN, y), maxY),
+    };
+}
+
 export default function Toolbar({
     isPathMode,
     onTogglePathMode,
@@ -48,20 +44,89 @@ export default function Toolbar({
     onImport,
     onClearAll,
     onOpenScript,
+    onAddNode,
+    nodeCount = 0,
 }) {
-    // Hidden file input for importing JSON
     const fileInputRef = useRef(null);
+    const toolbarRef = useRef(null);
+    const dragState = useRef(null);
 
-    /**
-     * Handle file selection for import
-     * Reads the JSON file and passes data to parent
-     */
+    const [isCollapsed, setIsCollapsed] = useState(false);
+    const [isDragging, setIsDragging] = useState(false);
+    // null = docked at default responsive CSS position
+    const [position, setPosition] = useState(null);
+
+    // Clamp dragged position when window resizes or toolbar expands/collapses
+    useEffect(() => {
+        if (!position) return;
+
+        const clampCurrent = () => {
+            const el = toolbarRef.current;
+            if (!el) return;
+            setPosition((prev) => (prev ? clampToolbarPosition(prev.x, prev.y, el) : null));
+        };
+
+        const frameId = requestAnimationFrame(clampCurrent);
+        window.addEventListener('resize', clampCurrent);
+        return () => {
+            cancelAnimationFrame(frameId);
+            window.removeEventListener('resize', clampCurrent);
+        };
+    }, [isCollapsed, position !== null]);
+
+    const handleDragStart = useCallback((e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+
+        const el = toolbarRef.current;
+        if (!el) return;
+        const rect = el.getBoundingClientRect();
+
+        dragState.current = {
+            startPointerX: e.clientX,
+            startPointerY: e.clientY,
+            startLeft: rect.left,
+            startTop: rect.top,
+        };
+        setIsDragging(true);
+    }, []);
+
+    useEffect(() => {
+        if (!isDragging) return;
+
+        const handlePointerMove = (e) => {
+            if (!dragState.current || !toolbarRef.current) return;
+            const dx = e.clientX - dragState.current.startPointerX;
+            const dy = e.clientY - dragState.current.startPointerY;
+            const next = clampToolbarPosition(
+                dragState.current.startLeft + dx,
+                dragState.current.startTop + dy,
+                toolbarRef.current
+            );
+            setPosition(next);
+        };
+
+        const handlePointerUp = () => {
+            dragState.current = null;
+            setIsDragging(false);
+        };
+
+        window.addEventListener('pointermove', handlePointerMove);
+        window.addEventListener('pointerup', handlePointerUp);
+        window.addEventListener('pointercancel', handlePointerUp);
+        return () => {
+            window.removeEventListener('pointermove', handlePointerMove);
+            window.removeEventListener('pointerup', handlePointerUp);
+            window.removeEventListener('pointercancel', handlePointerUp);
+        };
+    }, [isDragging]);
+
     const handleFileSelect = (event) => {
         const file = event.target.files?.[0];
         if (!file) return;
 
         const reader = new FileReader();
-
         reader.onload = (e) => {
             try {
                 const data = JSON.parse(e.target.result);
@@ -73,97 +138,158 @@ export default function Toolbar({
         };
 
         reader.readAsText(file);
-
-        // Reset input so same file can be selected again
         event.target.value = '';
     };
 
+    const inlineStyle = position
+        ? {
+            left: `${position.x}px`,
+            top: `${position.y}px`,
+            transform: 'none',
+        }
+        : undefined;
+
     return (
-        <div className="toolbar">
-            {/* ─────────── SELECT PATH MODE ─────────── */}
+        <div
+            ref={toolbarRef}
+            className={`toolbar ${isCollapsed ? 'toolbar--collapsed' : ''} ${isDragging ? 'toolbar--dragging' : ''}`}
+            style={inlineStyle}
+        >
+            {/* Drag Handle — double-click to reset to default top dock */}
             <button
-                className={`toolbar-btn ${isPathMode ? 'active' : ''}`}
-                onClick={onTogglePathMode}
-                data-tooltip="Select Path Mode"
-                title="Select Path Mode - Click a node to highlight its descendants"
+                type="button"
+                className="toolbar-drag-handle"
+                onPointerDown={handleDragStart}
+                onDoubleClick={() => setPosition(null)}
+                data-tooltip="Drag (Double-click resets)"
+                title="Drag toolbar (double-click to reset position)"
+                aria-label="Drag toolbar"
             >
-                <MousePointer2 />
+                <GripVertical />
             </button>
+
+            {/* New Node (always visible even when toolbar is collapsed) */}
+            <button
+                type="button"
+                className="toolbar-btn toolbar-btn--primary"
+                onClick={onAddNode}
+                data-tooltip="New Node"
+                title="New Node - Add a node to the canvas"
+                aria-label="New Node"
+            >
+                <Plus />
+            </button>
+
+            {!isCollapsed && (
+                <>
+                    <div className="toolbar-divider" />
+
+                    <button
+                        type="button"
+                        className={`toolbar-btn ${isPathMode ? 'active' : ''}`}
+                        onClick={onTogglePathMode}
+                        data-tooltip="Select Path"
+                        title="Select Path Mode - Click two nodes to trace path"
+                        aria-label="Select Path Mode"
+                    >
+                        <MousePointer2 />
+                    </button>
+
+                    <button
+                        type="button"
+                        className="toolbar-btn"
+                        onClick={onAutoArrange}
+                        disabled={nodeCount === 0}
+                        data-tooltip="Auto Arrange"
+                        title="Auto Arrange - Organize nodes into a clean tree layout"
+                        aria-label="Auto Arrange"
+                    >
+                        <GitBranch />
+                    </button>
+
+                    <div className="toolbar-divider" />
+
+                    <button
+                        type="button"
+                        className="toolbar-btn"
+                        onClick={onExport}
+                        data-tooltip="Save JSON"
+                        title="Save - Download graph as JSON file"
+                        aria-label="Save JSON"
+                    >
+                        <Download />
+                    </button>
+
+                    <button
+                        type="button"
+                        className="toolbar-btn"
+                        onClick={() => fileInputRef.current?.click()}
+                        data-tooltip="Load JSON"
+                        title="Load - Import graph from JSON file"
+                        aria-label="Load JSON"
+                    >
+                        <Upload />
+                    </button>
+
+                    <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept=".json"
+                        className="hidden-input"
+                        onChange={handleFileSelect}
+                    />
+
+                    <button
+                        type="button"
+                        className="toolbar-btn"
+                        onClick={onOpenScript}
+                        data-tooltip="Script"
+                        title="Script - View and edit raw JSON graph data"
+                        aria-label="Script Editor"
+                    >
+                        <Code2 />
+                    </button>
+
+                    <div className="toolbar-divider" />
+
+                    <button
+                        type="button"
+                        className="toolbar-btn"
+                        onClick={onToggleFullscreen}
+                        data-tooltip={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+                        title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                        aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                    >
+                        {isFullscreen ? <Minimize /> : <Maximize />}
+                    </button>
+
+                    <button
+                        type="button"
+                        className="toolbar-btn toolbar-btn--danger"
+                        onClick={onClearAll}
+                        disabled={nodeCount === 0}
+                        data-tooltip="Clear All"
+                        title="Clear All - Delete all nodes and edges"
+                        aria-label="Clear All"
+                    >
+                        <Trash2 />
+                    </button>
+                </>
+            )}
 
             <div className="toolbar-divider" />
 
-            {/* ─────────── FULLSCREEN ─────────── */}
+            {/* Collapse / Expand toggle */}
             <button
-                className="toolbar-btn"
-                onClick={onToggleFullscreen}
-                data-tooltip={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
-                title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                type="button"
+                className="toolbar-btn toolbar-btn--toggle"
+                onClick={() => setIsCollapsed((prev) => !prev)}
+                data-tooltip={isCollapsed ? 'Expand Toolbar' : 'Shrink Toolbar'}
+                title={isCollapsed ? 'Expand Toolbar' : 'Shrink Toolbar'}
+                aria-label={isCollapsed ? 'Expand Toolbar' : 'Shrink Toolbar'}
+                aria-expanded={!isCollapsed}
             >
-                {isFullscreen ? <Minimize /> : <Maximize />}
-            </button>
-
-            {/* ─────────── AUTO ARRANGE ─────────── */}
-            <button
-                className="toolbar-btn"
-                onClick={onAutoArrange}
-                data-tooltip="Auto Arrange"
-                title="Auto Arrange - Organize nodes into a clean tree layout"
-            >
-                <GitBranch />
-            </button>
-
-            <div className="toolbar-divider" />
-
-            {/* ─────────── EXPORT ─────────── */}
-            <button
-                className="toolbar-btn"
-                onClick={onExport}
-                data-tooltip="Save"
-                title="Save - Download graph as JSON file"
-            >
-                <Download />
-            </button>
-
-            {/* ─────────── IMPORT ─────────── */}
-            <button
-                className="toolbar-btn"
-                onClick={() => fileInputRef.current?.click()}
-                data-tooltip="Load"
-                title="Load - Import graph from JSON file"
-            >
-                <Upload />
-            </button>
-
-            {/* Hidden file input for import */}
-            <input
-                ref={fileInputRef}
-                type="file"
-                accept=".json"
-                className="hidden-input"
-                onChange={handleFileSelect}
-            />
-
-
-            {/* ─────────── SCRIPT EDITOR ─────────── */}
-            <button
-                className="toolbar-btn"
-                onClick={onOpenScript}
-                data-tooltip="Script"
-                title="Script - View and edit raw JSON graph data"
-            >
-                <Code2 />
-            </button>
-
-            <div className="toolbar-divider" />
-
-            {/* ─────────── CLEAR ALL ─────────── */}
-            <button
-                className="toolbar-btn"
-                onClick={onClearAll}
-                data-tooltip="Clear All"
-                title="Clear All - Delete all nodes and edges"
-            >
-                <Trash2 />
+                {isCollapsed ? <ChevronsRight /> : <ChevronsLeft />}
             </button>
         </div>
     );

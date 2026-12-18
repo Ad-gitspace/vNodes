@@ -4,6 +4,10 @@ node_modules
 # Build output
 dist
 
+# AI
+.agents
+skills-lock.json
+
 # Logs
 *.log
 npm-debug.log*

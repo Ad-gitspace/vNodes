@@ -25,14 +25,16 @@ import {
   ReactFlowProvider,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { X } from 'lucide-react';
+import { X, Plus } from 'lucide-react';
 
 // Custom components
 import CustomNode from './components/CustomNode';
 import Toolbar from './components/Toolbar';
+import ProductTabs from './components/ProductTabs';
 import ContextMenu from './components/ContextMenu';
 import ConfirmDialog from './components/ConfirmDialog';
 import ScriptPanel from './components/ScriptPanel';
+import { NodeChatWorkspace } from './features/node-chat';
 
 // Utilities
 import { getLayoutedNodes } from './utils/layout';
@@ -109,6 +111,7 @@ function FlowEditor() {
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
 
   // UI state
+  const [activeProduct, setActiveProduct] = useState('canvas');
   const [isPathMode, setIsPathMode] = useState(false);        // Path selection mode toggle
   const [isFullscreen, setIsFullscreen] = useState(false);    // Fullscreen state
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);  // Clear all dialog
@@ -190,6 +193,7 @@ function FlowEditor() {
   // Keyboard shortcuts for undo / redo
   useEffect(() => {
     const handleKeyDown = (e) => {
+      if (activeProduct !== 'canvas') return;
       // Let browser handle Ctrl+Z/Y natively when user is typing
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
@@ -206,7 +210,7 @@ function FlowEditor() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [undo, redo]);
+  }, [activeProduct, undo, redo]);
 
   // ═══════════════════════════════════════════
   // FULLSCREEN HANDLING
@@ -436,6 +440,7 @@ function FlowEditor() {
    */
   const onPaneContextMenu = useCallback((event) => {
     event.preventDefault();
+    if (event.ctrlKey) return;
     setContextMenu({ x: event.clientX, y: event.clientY, nodeId: null });
   }, []);
 
@@ -563,6 +568,55 @@ function FlowEditor() {
   );
 
   /**
+   * Add a new standalone node centered in the current viewport
+   */
+  const addNodeAtCenter = useCallback(() => {
+    const rect = reactFlowWrapper.current?.getBoundingClientRect();
+    const centerX = rect ? rect.left + rect.width / 2 : window.innerWidth / 2;
+    const centerY = rect ? rect.top + rect.height / 2 : window.innerHeight / 2;
+    const rawPos = reactFlowInstance.screenToFlowPosition({ x: centerX, y: centerY });
+    const basePos = {
+      x: rawPos.x - NODE_W / 2,
+      y: rawPos.y - NODE_H / 2,
+    };
+
+    const newNodeId = generateNodeId();
+    setNodes((nds) => {
+      // Cascade slightly if a node already occupies this spot
+      let pos = { ...basePos };
+      let step = 0;
+      while (
+        step < 12 &&
+        nds.some((n) => Math.abs(n.position.x - pos.x) < 24 && Math.abs(n.position.y - pos.y) < 24)
+      ) {
+        step += 1;
+        pos = { x: basePos.x + step * 24, y: basePos.y + step * 24 };
+      }
+
+      const maxNum = nds.reduce((max, n) => {
+        const match = (n.data.windowLabel || '').match(/^Node (\d+)$/);
+        return match ? Math.max(max, parseInt(match[1], 10)) : max;
+      }, 0);
+      const autoLabel = `Node ${maxNum + 1}`;
+
+      const newNode = {
+        id: newNodeId,
+        type: 'custom',
+        position: pos,
+        data: {
+          label: '',
+          windowLabel: autoLabel,
+          isGlowing: false,
+        },
+        width: NODE_W,
+        height: NODE_H,
+        style: { width: NODE_W, height: NODE_H },
+      };
+      return [...nds, newNode];
+    });
+  }, [reactFlowInstance, setNodes]);
+
+  /**
    * Delete a node and its connected edges
    * 
    * @param {string} nodeId - ID of node to delete
@@ -620,6 +674,7 @@ function FlowEditor() {
    * Organizes messy graphs into clean tree structures
    */
   const autoArrange = useCallback(() => {
+    if (nodes.length === 0) return;
     // Get new positions from dagre
     const layoutedNodes = getLayoutedNodes(nodes, edges, {
       direction: 'TB',  // Top to bottom
@@ -869,29 +924,45 @@ function FlowEditor() {
   // ═══════════════════════════════════════════
 
   return (
-    <div
-      style={{ width: '100%', height: '100%' }}
-      ref={reactFlowWrapper}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        // Ctrl + right-click anywhere = create a new node at cursor position
-        if (e.ctrlKey) {
-          addNodeOnCanvas(e.clientX, e.clientY);
-        }
-        // Plain right-click: canvas pans (handled by ReactFlow), node shows menu (onNodeContextMenu)
-      }}
-    >
-      {/* Main React Flow Canvas */}
-      <ReactFlow
-        nodes={nodes}
-        edges={edges}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
-        onConnect={onConnect}
-        onConnectEnd={onConnectEnd}
-        onNodeClick={onNodeClick}
-        onNodeContextMenu={onNodeContextMenu}
-        nodeTypes={nodeTypes}
+    <div style={{ width: '100%', height: '100%', position: 'relative' }}>
+      {/* Top-left workspace switcher */}
+      <ProductTabs
+        activeProduct={activeProduct}
+        onSelectProduct={setActiveProduct}
+      />
+
+      {/* Active Canvas Workspace (kept mounted to preserve viewport & ReactFlow state) */}
+      <div
+        style={{
+          width: '100%',
+          height: '100%',
+          position: 'absolute',
+          inset: 0,
+          visibility: activeProduct === 'canvas' ? 'visible' : 'hidden',
+          pointerEvents: activeProduct === 'canvas' ? 'auto' : 'none',
+        }}
+        ref={reactFlowWrapper}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          // Ctrl + right-click anywhere = create a new node at cursor position
+          if (e.ctrlKey) {
+            addNodeOnCanvas(e.clientX, e.clientY);
+          }
+          // Plain right-click: canvas menu handled by ReactFlow onPaneContextMenu
+        }}
+      >
+        {/* Main React Flow Canvas */}
+        <ReactFlow
+          nodes={nodes}
+          edges={edges}
+          onNodesChange={onNodesChange}
+          onEdgesChange={onEdgesChange}
+          onConnect={onConnect}
+          onConnectEnd={onConnectEnd}
+          onNodeClick={onNodeClick}
+          onNodeContextMenu={onNodeContextMenu}
+          onPaneContextMenu={onPaneContextMenu}
+          nodeTypes={nodeTypes}
         fitView
         fitViewOptions={{ padding: 1, minZoom: 0.1, maxZoom: 1 }}
         // Customize default edge appearance
@@ -936,18 +1007,46 @@ function FlowEditor() {
         )}
       </ReactFlow>
 
-      {/* Top Toolbar */}
-      <Toolbar
-        isPathMode={isPathMode}
-        onTogglePathMode={togglePathMode}
-        isFullscreen={isFullscreen}
-        onToggleFullscreen={toggleFullscreen}
-        onAutoArrange={autoArrange}
-        onExport={handleExport}
-        onImport={handleImport}
-        onClearAll={handleClearAll}
-        onOpenScript={() => setShowScriptPanel(true)}
-      />
+      {/* Empty Canvas Prompt */}
+      {activeProduct === 'canvas' && nodes.length === 0 && (
+        <div className="empty-canvas-overlay">
+          <div className="empty-canvas-card">
+            <span className="empty-canvas-label">EMPTY GRAPH</span>
+            <p className="empty-canvas-text">
+              No nodes on the canvas. Create a root node or right-click anywhere on the grid.
+            </p>
+            <button
+              type="button"
+              className="empty-canvas-btn"
+              onClick={addNodeAtCenter}
+            >
+              <Plus size={15} />
+              <span>Create Node</span>
+            </button>
+            <div className="empty-canvas-hints">
+              <span><kbd>Right-Click</kbd> Menu</span>
+              <span><kbd>Ctrl</kbd> + <kbd>Right-Click</kbd> Quick Spawn</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Draggable / Collapsible Canvas Toolbar */}
+      {activeProduct === 'canvas' && (
+        <Toolbar
+          isPathMode={isPathMode}
+          onTogglePathMode={togglePathMode}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={toggleFullscreen}
+          onAutoArrange={autoArrange}
+          onExport={handleExport}
+          onImport={handleImport}
+          onClearAll={handleClearAll}
+          onOpenScript={() => setShowScriptPanel(true)}
+          onAddNode={addNodeAtCenter}
+          nodeCount={nodes.length}
+        />
+      )}
 
       {/* Context Menu (shown on right-click) */}
       {contextMenu && (
@@ -1002,7 +1101,7 @@ function FlowEditor() {
               <textarea
                 className="max-content-textarea"
                 value={maximizedNode.data.label || ''}
-                placeholder="✦  Start writing your thoughts here..."
+                placeholder="Write node content..."
                 onChange={(e) => {
                   const val = e.target.value;
                   setMaximizedNode((prev) => ({ ...prev, data: { ...prev.data, label: val } }));
@@ -1032,11 +1131,20 @@ function FlowEditor() {
       {showConfirmDialog && (
         <ConfirmDialog
           title="Clear All Nodes"
-          message="Are you sure you want to delete all nodes and edges? This action cannot be undone."
+          message="Delete all nodes and edges from the current canvas? You can still undo with Ctrl+Z."
           onConfirm={confirmClear}
           onCancel={cancelClear}
           confirmText="Yes, Clear All"
           cancelText="Cancel"
+        />
+      )}
+      </div>
+
+      {/* Upcoming Product Tab (WIP) */}
+      {activeProduct === 'node-chat' && (
+        <NodeChatWorkspace
+          onBackToCanvas={() => setActiveProduct('canvas')}
+          nodeCount={nodes.length}
         />
       )}
     </div>

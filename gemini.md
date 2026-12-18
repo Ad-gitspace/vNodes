@@ -1,76 +1,35 @@
-# vNodes — Project Context for AI Assistants
+# vNodes — Engineering & Design Contract
 
-This document provides structural, architectural, and behavioral context for the **vNodes** codebase. Share it with any AI assistant to get them up to speed instantly.
+This document provides structural, architectural, and behavioral context for the **vNodes** codebase. Follow every rule strictly.
 
 ## Overview
-
-vNodes is an **infinite-canvas node-based flowchart and thought-mapping application** built with React Flow. It features a space-themed dark glassmorphism UI, interactive custom nodes (resizable, inline-editable, minimizable), and graph logic like BFS path highlighting, dagre auto-arrangement, and sub-tree collapse.
+vNodes is an infinite-canvas node-based thought-mapping and multi-model branching AI workspace built with React Flow. Users can create manual nodes or branch AI conversations from any node using any supported model while preserving graph-aware ancestor memory.
 
 ## Tech Stack
+- Framework: React 19 (Vite)
+- Canvas: `@xyflow/react`
+- Styling: Vanilla CSS (`src/index.css`) — No Tailwind
+- Icons: `lucide-react`
+- Layout: `dagre`
+- Language: Plain JavaScript (No TypeScript, keep it lean)
 
-| Layer     | Technology                                  |
-|-----------|---------------------------------------------|
-| Framework | React 19 (Vite)                             |
-| Canvas    | `@xyflow/react` (React Flow)                |
-| Styling   | Vanilla CSS — `src/index.css`               |
-| Icons     | `lucide-react`                              |
-| Layout    | `dagre` (auto-arrange)                      |
+## Strict Visual & Copy Rules
+1. **ZERO EMOJIS ANYWHERE:** Never put emojis in JSX, CSS, tooltips, placeholders, error messages, button labels, or code comments.
+2. **Restrained Dark-Space Aesthetic:** Preserve the dark glassmorphism vibe, but keep it clean and intentional — crisp 1px low-opacity borders, subtle translucency, readable hierarchy. Avoid neon rainbow gradients or heavy outer glow shadows.
+3. **UI Icons vs. Custom Graphics:** Use `lucide-react` for standard UI icons only.
+4. **IMAGE ASSET HANDOFF RULE:** Whenever a feature needs a logo, brand mark, empty-state illustration, or custom visual, DO NOT use emojis, ASCII art, or complex inline SVGs. Instead, wire a clean placeholder `<img src="/assets/<name>.png" alt="..." />` and STOP to output a brief titled `IMAGE_ASSET_NEEDED` specifying:
+   - File path (`public/assets/<name>.png`)
+   - Dimensions and aspect ratio
+   - Minimalist dark-space visual prompt so the developer can generate the asset.
 
-No Tailwind. No TypeScript. No ESLint config checked in — keep it lean.
+## Existing Architecture Rules (DO NOT BREAK)
+1. **Never override `transform`** on nodes or handles — React Flow owns those. Use `box-shadow` or `border-color` for hover states.
+2. **Textarea isolation:** `onMouseDown` -> `stopPropagation()` (prevents drag). `onContextMenu` -> `preventDefault()` only (keeps custom right-click menu working).
+3. **Node IDs:** Keep backward compatibility with incremental string IDs (`"1"`, `"2"`, ...) in `graphHelpers.js`; always compute the next ID safely above the max existing numeric ID.
+4. **Minimize & ScriptPanel compatibility:** Keep `hidden: true`, `_savedHeight`, and `{ nodes, edges, viewport }` JSON schema working cleanly with any new optional node fields.
 
-## File Structure
-
-```
-src/
-├── App.jsx                 # Global state, ReactFlow provider, undo/redo, all canvas logic
-├── index.css               # Dark theme, glassmorphism, React Flow overrides
-├── main.jsx                # Entry point
-├── components/
-│   ├── CustomNode.jsx      # Interactive node (resize, inline-edit, minimize/maximize)
-│   ├── ContextMenu.jsx     # Right-click menu (node + canvas context)
-│   ├── Toolbar.jsx         # Top bar (Path Mode, Fullscreen, Arrange, Save/Load, Script)
-│   ├── ScriptPanel.jsx     # JSON editor drawer for raw graph manipulation
-│   └── ConfirmDialog.jsx   # Confirmation modal (Clear All)
-└── utils/
-    ├── graphHelpers.js     # BFS path finding, child extraction, ID generation
-    └── layout.js           # Dagre integration for autoArrange
-```
-
-## Core Mechanisms
-
-### Custom Nodes (`CustomNode.jsx`)
-- **Resizing:** `NodeResizer` from React Flow.
-- **Inline Editing:** `textarea` with isolated wheel scrolling (native `addEventListener`).
-- **Minimize (`−` button):** Collapses to title bar (32px), hides descendants (`hidden: true`). Logic in `App.jsx` → `handleNodeMinimizeToggle`.
-- **Roles:** `isRoot` removes top handle, `isFinal` removes bottom handle.
-
-### Context Menu
-- **Node right-click:** Add children (If/Else/Info), toggle Root/Final, delete.
-- **Canvas right-click:** Add node, toggle minimap.
-- **Ctrl + Right-Click:** Instant node spawn at cursor.
-
-### Edge Dropping
-Drag from a handle → drop on empty canvas → auto-creates a connected node.
-- From **bottom (source):** child node below.
-- From **top (target):** parent node above.
-
-### Undo/Redo
-- `useRef` history/future stacks (no re-render overhead).
-- Debounced 400ms snapshots.
-- `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`. Disabled in `INPUT`/`TEXTAREA` focus.
-
-### Path Selection Mode
-Click node A → highlights descendants. Click node B → BFS path between A & B glows.
-
-### Script Panel
-JSON editor for `{ nodes, edges, viewport }`. `applyScriptData` handles smart restore (un-minimize restores `_savedHeight` and un-hides descendants).
-
-## Architecture Rules
-
-1. **Never override `transform`** on nodes/handles — React Flow owns those. Use `box-shadow` for hover effects.
-2. **Textarea isolation:** `onMouseDown` → `stopPropagation()` (prevents drag). `onContextMenu` → `preventDefault()` only (custom menu still works).
-3. **Node IDs:** Simple incremental strings (`"1"`, `"2"`, ...).
-
-## Deployment
-
-GitHub Pages via GitHub Actions. Push to `main` → builds with Vite → deploys to `username.github.io/vNodes/`.
+## AI & Streaming Guardrails
+1. **Pure Graph Utilities:** Keep cycle detection and ancestor memory traversal in `src/utils/aiContext.js` with zero React dependencies.
+2. **Streaming & Undo/Redo:** Never push undo/redo history snapshots on every streamed token. Suppress snapshots while a node is streaming and push one snapshot upon stream completion or abort.
+3. **No Hardcoded Secrets:** Never hardcode API keys in source files. Read user BYOK keys from `localStorage` only.
+4. **Small Diffs Only:** Never refactor unrelated components during a task. If a task touches more than 3 files, list the exact files and plan before editing.
