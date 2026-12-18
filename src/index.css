@@ -1356,3 +1356,1313 @@ body,
 .script-panel-footer strong {
   color: rgba(255, 255, 255, 0.5);
 }
+
+/* ============================================
+   NODE CHAT WORKSPACE (HYBRID CONCEPT A + B)
+   ============================================ */
+
+.nc-workspace {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background-color: #000;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.nc-stage {
+  position: relative;
+  flex: 1;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.nc-canvas-wrap {
+  position: relative;
+  flex: 1;
+  height: 100%;
+  min-width: 0;
+}
+
+/* Top-right HUD Bar */
+.nc-hud-bar {
+  position: fixed;
+  top: 14px;
+  right: 16px;
+  z-index: 115;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: calc(100vw - 290px);
+}
+
+.nc-hud-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 9px;
+  background: rgba(12, 13, 16, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+  font-family: inherit;
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.nc-hud-btn {
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.nc-hud-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #fff;
+}
+
+.nc-hud-btn.active {
+  border-color: rgba(77, 166, 255, 0.45);
+  background: rgba(77, 166, 255, 0.14);
+  color: #a8d4ff;
+}
+
+.nc-hud-label {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.45);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.nc-hud-select {
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #fff;
+  font-size: 12px;
+  font-family: 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
+  cursor: pointer;
+  max-width: 210px;
+}
+
+.nc-hud-select option {
+  background: #0d0e12;
+  color: #fff;
+}
+
+.nc-custom-model-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.nc-hud-input {
+  width: 170px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 5px;
+  padding: 3px 7px;
+  color: #fff;
+  font-size: 11.5px;
+  font-family: 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
+  outline: none;
+}
+
+.nc-key-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.nc-key-dot.on {
+  background: #4ade80;
+  box-shadow: 0 0 6px rgba(74, 222, 128, 0.6);
+}
+
+.nc-key-dot.off {
+  background: #fbbf24;
+  box-shadow: 0 0 6px rgba(251, 191, 36, 0.6);
+}
+
+.nc-key-missing {
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+/* Memory Settings Popover */
+.nc-memory-popover {
+  position: fixed;
+  top: 58px;
+  right: 16px;
+  z-index: 120;
+  width: 320px;
+  max-width: calc(100vw - 32px);
+  padding: 14px;
+  border-radius: 10px;
+  background: rgba(12, 13, 17, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nc-memory-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #fff;
+  margin-bottom: 2px;
+}
+
+.nc-popover-select,
+.nc-popover-textarea {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 7px;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 12px;
+  padding: 7px 9px;
+  outline: none;
+  font-family: inherit;
+}
+
+.nc-popover-select option {
+  background: #0d0e12;
+  color: #fff;
+}
+
+.nc-popover-textarea {
+  resize: vertical;
+  line-height: 1.45;
+}
+
+/* Bottom Floating Action Bar */
+.nc-bottom-bar {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 110;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: rgba(12, 13, 16, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+
+/* Cascade Banner & Toast */
+.nc-cascade-banner {
+  position: fixed;
+  top: 60px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 118;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 12px;
+  border-radius: 8px;
+  background: rgba(15, 22, 34, 0.94);
+  border: 1px solid rgba(77, 166, 255, 0.4);
+  color: #cce5ff;
+  font-size: 12px;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.6);
+}
+
+.nc-toast {
+  position: fixed;
+  bottom: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 130;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: rgba(14, 15, 19, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: rgba(255, 255, 255, 0.92);
+  font-size: 12px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+}
+
+.nc-toast--error {
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+
+.nc-toast--warn {
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+/* ============================================
+   CHAT NODE CARD (NO TRANSFORM OVERRIDES)
+   ============================================ */
+
+.nc-resizer-line {
+  border-color: rgba(77, 166, 255, 0.65) !important;
+}
+
+.nc-resizer-handle {
+  background: #fff !important;
+  border-color: #4da6ff !important;
+}
+
+.nc-node {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  background: rgba(13, 15, 19, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, opacity 0.2s ease;
+}
+
+.nc-node:hover {
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
+.nc-node--active-path {
+  border-color: rgba(77, 166, 255, 0.72);
+  box-shadow:
+    0 0 0 1px rgba(77, 166, 255, 0.22),
+    0 12px 32px rgba(0, 0, 0, 0.68);
+}
+
+.nc-node--dimmed {
+  opacity: 0.48;
+}
+
+.nc-node--dimmed:hover {
+  opacity: 0.92;
+}
+
+.nc-node--stale {
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.nc-node--streaming {
+  border-color: rgba(124, 192, 255, 0.85);
+}
+
+.nc-node-header {
+  height: 36px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.035);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  cursor: grab;
+  flex-shrink: 0;
+}
+
+.nc-node-header:active {
+  cursor: grabbing;
+}
+
+.nc-node-title-area {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.nc-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.nc-status-dot--streaming {
+  background: #4da6ff;
+  box-shadow: 0 0 8px rgba(77, 166, 255, 0.8);
+}
+
+.nc-status-dot--done {
+  background: #4ade80;
+}
+
+.nc-status-dot--stale {
+  background: #fbbf24;
+}
+
+.nc-status-dot--error,
+.nc-status-dot--aborted {
+  background: #f87171;
+}
+
+.nc-node-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.94);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: none;
+}
+
+.nc-node-title-input {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(77, 166, 255, 0.5);
+  border-radius: 4px;
+  color: #fff;
+  font-size: 12px;
+  padding: 2px 5px;
+  outline: none;
+}
+
+.nc-node-badges {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.nc-mem-pill,
+.nc-model-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.65);
+  max-width: 110px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nc-mem-pill--merged {
+  background: rgba(77, 166, 255, 0.14);
+  border-color: rgba(77, 166, 255, 0.35);
+  color: #9ed0ff;
+}
+
+.nc-window-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 2px;
+}
+
+.nc-win-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.5);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.nc-win-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.nc-win-btn--close:hover {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+}
+
+.nc-node-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 9px 10px 8px;
+  gap: 7px;
+}
+
+.nc-ask-box {
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 7px;
+  padding: 7px 8px;
+  flex-shrink: 0;
+}
+
+.nc-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.nc-section-label {
+  font-family: 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: rgba(124, 192, 255, 0.78);
+}
+
+.nc-inline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: transparent;
+  border: none;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0;
+}
+
+.nc-inline-link:hover {
+  color: #fff;
+}
+
+.nc-ask-readonly {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.92);
+  max-height: 68px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.nc-ask-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nc-ask-textarea {
+  width: 100%;
+  resize: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #fff;
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-family: inherit;
+}
+
+.nc-ask-textarea::placeholder {
+  color: rgba(255, 255, 255, 0.28);
+}
+
+.nc-ask-editor-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.nc-ask-editor-btns {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.nc-key-hint {
+  font-family: 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.32);
+}
+
+.nc-mini-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.nc-mini-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+}
+
+.nc-mini-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.nc-mini-btn--send {
+  background: rgba(77, 166, 255, 0.18);
+  border-color: rgba(77, 166, 255, 0.45);
+  color: #b7dbff;
+}
+
+.nc-mini-btn--send:hover:not(:disabled) {
+  background: rgba(77, 166, 255, 0.3);
+  color: #fff;
+}
+
+.nc-mini-btn--stop {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fecaca;
+}
+
+/* Reasoning Pill */
+.nc-reasoning-wrap {
+  flex-shrink: 0;
+}
+
+.nc-reasoning-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.nc-reasoning-toggle:hover {
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.nc-reasoning-content {
+  margin-top: 5px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 11.5px;
+  line-height: 1.45;
+  max-height: 90px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
+
+.nc-stale-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(251, 191, 36, 0.1);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  color: #fde68a;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+/* Response Box */
+.nc-response-box {
+  flex: 1;
+  min-height: 44px;
+  overflow-y: auto;
+  padding: 2px 3px;
+}
+
+.nc-response-text {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.88);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.nc-response-placeholder {
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.34);
+}
+
+.nc-error-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.32);
+  color: #fecaca;
+  font-size: 11.5px;
+  line-height: 1.4;
+  margin-bottom: 6px;
+}
+
+.nc-stream-cursor {
+  display: inline-block;
+  width: 6px;
+  height: 13px;
+  margin-left: 3px;
+  vertical-align: middle;
+  background: #4da6ff;
+  animation: nc-blink 0.9s steps(2, start) infinite;
+}
+
+@keyframes nc-blink {
+  to {
+    opacity: 0;
+  }
+}
+
+/* Node Footer Action Rail */
+.nc-node-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.nc-footer-left,
+.nc-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.nc-rail-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.nc-rail-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #fff;
+}
+
+.nc-rail-btn--primary {
+  background: rgba(77, 166, 255, 0.14);
+  border-color: rgba(77, 166, 255, 0.36);
+  color: #a8d4ff;
+}
+
+.nc-rail-btn--primary:hover {
+  background: rgba(77, 166, 255, 0.26);
+  color: #fff;
+}
+
+.nc-rail-btn--stop {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #fecaca;
+}
+
+.nc-token-stat {
+  font-family: 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.42);
+  padding-right: 2px;
+}
+
+/* ============================================
+   BRANCH THREAD SIDE DRAWER (CONCEPT A)
+   ============================================ */
+
+.nc-drawer {
+  width: 400px;
+  max-width: 92vw;
+  height: 100%;
+  background: rgba(9, 10, 14, 0.96);
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  z-index: 95;
+  padding-top: 58px;
+}
+
+.nc-drawer-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.nc-drawer-title-group {
+  min-width: 0;
+}
+
+.nc-drawer-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nc-drawer-title-row h3 {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.nc-drawer-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4da6ff;
+}
+
+.nc-drawer-breadcrumb {
+  margin-top: 4px;
+  font-family: 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.42);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nc-drawer-stats {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.62);
+}
+
+.nc-drawer-stats strong {
+  color: #fff;
+}
+
+.nc-drawer-trim-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #fbbf24;
+  margin-left: auto;
+}
+
+.nc-drawer-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nc-drawer-empty {
+  padding: 20px 10px;
+  text-align: center;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.nc-thread-turn {
+  padding: 10px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.025);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.nc-thread-turn--current {
+  border-color: rgba(77, 166, 255, 0.45);
+  background: rgba(77, 166, 255, 0.05);
+}
+
+.nc-thread-turn-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nc-thread-node-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: none;
+  color: #a8d4ff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+}
+
+.nc-thread-node-link:hover {
+  color: #fff;
+}
+
+.nc-thread-model {
+  font-family: 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.nc-thread-ask {
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.nc-thread-ask-text {
+  margin-top: 3px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #fff;
+  white-space: pre-wrap;
+}
+
+.nc-thread-response {
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: rgba(255, 255, 255, 0.85);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.nc-thread-pending {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.nc-drawer-composer {
+  padding: 12px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(12, 13, 18, 0.98);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nc-drawer-composer-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.nc-drawer-composer-head strong {
+  color: #fff;
+}
+
+.nc-drawer-textarea {
+  width: 100%;
+  resize: none;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 7px;
+  padding: 8px 10px;
+  color: #fff;
+  font-size: 12.5px;
+  line-height: 1.45;
+  font-family: inherit;
+  outline: none;
+}
+
+.nc-drawer-textarea:focus {
+  border-color: rgba(77, 166, 255, 0.6);
+}
+
+.nc-drawer-composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* ============================================
+   MODALS (API KEY + ANCESTOR EDIT)
+   ============================================ */
+
+.nc-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(5px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.nc-modal-card {
+  width: 100%;
+  max-width: 460px;
+  background: rgba(12, 13, 17, 0.98);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 12px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.8);
+  overflow: hidden;
+}
+
+.nc-modal-card--narrow {
+  max-width: 440px;
+}
+
+.nc-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 16px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.nc-modal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nc-modal-title-wrap h3 {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.nc-accent-icon {
+  color: #4da6ff;
+}
+
+.nc-warn-icon {
+  color: #fbbf24;
+}
+
+.nc-icon-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.55);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.nc-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
+}
+
+.nc-modal-body {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.nc-modal-desc {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.68);
+}
+
+.nc-modal-desc strong {
+  color: #fff;
+}
+
+.nc-key-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: rgba(74, 222, 128, 0.09);
+  border: 1px solid rgba(74, 222, 128, 0.25);
+  color: #bbf7d0;
+  font-size: 12px;
+}
+
+.nc-field-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.nc-input-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.nc-text-input {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 7px;
+  padding: 9px 36px 9px 10px;
+  color: #fff;
+  font-size: 13px;
+  font-family: 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
+  outline: none;
+}
+
+.nc-text-input:focus {
+  border-color: rgba(77, 166, 255, 0.65);
+}
+
+.nc-input-toggle {
+  position: absolute;
+  right: 6px;
+}
+
+.nc-checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.68);
+  cursor: pointer;
+}
+
+.nc-checkbox-row input {
+  margin-top: 2px;
+}
+
+.nc-form-error {
+  font-size: 12px;
+  color: #fca5a5;
+}
+
+.nc-modal-footnote {
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.nc-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.nc-modal-actions-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.nc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 13px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.nc-btn--sm {
+  padding: 6px 11px;
+}
+
+.nc-btn-ghost {
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.nc-btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.nc-btn-primary {
+  background: rgba(77, 166, 255, 0.2);
+  border-color: rgba(77, 166, 255, 0.48);
+  color: #d6ebff;
+}
+
+.nc-btn-primary:hover:not(:disabled) {
+  background: rgba(77, 166, 255, 0.34);
+  color: #fff;
+}
+
+.nc-btn-primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.nc-btn-danger-ghost {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: #fca5a5;
+}
+
+.nc-btn-danger-ghost:hover {
+  background: rgba(239, 68, 68, 0.2);
+}
+
+/* Ancestor Choice Cards */
+.nc-choice-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nc-choice-btn {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.035);
+  color: rgba(255, 255, 255, 0.88);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.nc-choice-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+.nc-choice-btn--primary {
+  border-color: rgba(77, 166, 255, 0.4);
+  background: rgba(77, 166, 255, 0.1);
+}
+
+.nc-choice-btn--primary:hover {
+  background: rgba(77, 166, 255, 0.18);
+  border-color: rgba(77, 166, 255, 0.65);
+}
+
+.nc-choice-btn--danger {
+  border-color: rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.nc-choice-btn--danger:hover {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.55);
+}
+
+.nc-choice-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nc-choice-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #fff;
+}
+
+.nc-choice-sub {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+@media (max-width: 960px) {
+  .nc-hud-bar {
+    top: 62px;
+    right: 12px;
+    max-width: calc(100vw - 24px);
+  }
+
+  .nc-memory-popover {
+    top: 106px;
+  }
+
+  .nc-drawer {
+    position: fixed;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    padding-top: 104px;
+    box-shadow: -12px 0 40px rgba(0, 0, 0, 0.75);
+  }
+}
+
+.nc-node--minimized .nc-node-header {
+  border-bottom: none;
+}
+
+.nc-response-box::-webkit-scrollbar,
+.nc-ask-readonly::-webkit-scrollbar,
+.nc-reasoning-content::-webkit-scrollbar,
+.nc-drawer-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.nc-response-box::-webkit-scrollbar-thumb,
+.nc-ask-readonly::-webkit-scrollbar-thumb,
+.nc-reasoning-content::-webkit-scrollbar-thumb,
+.nc-drawer-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+}
+
+.nc-response-box::-webkit-scrollbar-track,
+.nc-ask-readonly::-webkit-scrollbar-track,
+.nc-reasoning-content::-webkit-scrollbar-track,
+.nc-drawer-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}

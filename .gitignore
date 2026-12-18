@@ -11,6 +11,7 @@ skills-lock.json
 # Logs
 *.log
 npm-debug.log*
+.env
 
 # Editor
 .vscode/*
