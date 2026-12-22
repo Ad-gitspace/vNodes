@@ -9,6 +9,9 @@ import {
 import {
   extractReasoningDelta,
   normalizeOpenRouterError,
+  accumulateStreamToolCalls,
+  finalizeStreamToolCalls,
+  isToolUnsupportedError,
 } from '../src/services/openrouterClient.js';
 
 function createMemoryStorage() {
@@ -71,5 +74,30 @@ describe('apiKeyStore and openrouterClient helpers', () => {
     const authErr = new Error('Unauthorized');
     authErr.statusCode = 401;
     assert.match(normalizeOpenRouterError(authErr), /Invalid or expired OpenRouter API key/);
+  });
+
+  it('accumulates streamed tool-call fragments and detects tool-unsupported errors', () => {
+    const map = new Map();
+    accumulateStreamToolCalls(map, [
+      { index: 0, id: 'tc_a', type: 'function', function: { name: 'create_node', arguments: '{"tit' } },
+    ]);
+    accumulateStreamToolCalls(map, [
+      { index: 0, function: { arguments: 'le":"Hello"}' } },
+      { index: 1, id: '', type: 'function', function: { name: 'auto_layout', arguments: '' } },
+    ]);
+
+    const calls = finalizeStreamToolCalls(map);
+    assert.deepEqual(calls, [
+      { id: 'tc_a', type: 'function', function: { name: 'create_node', arguments: '{"title":"Hello"}' } },
+      { id: 'call_2', type: 'function', function: { name: 'auto_layout', arguments: '{}' } },
+    ]);
+
+    const noToolErr = new Error('No endpoints found that support tool use');
+    noToolErr.statusCode = 404;
+    assert.equal(isToolUnsupportedError(noToolErr), true);
+
+    const unrelated404 = new Error('Model not found');
+    unrelated404.statusCode = 404;
+    assert.equal(isToolUnsupportedError(unrelated404), false);
   });
 });

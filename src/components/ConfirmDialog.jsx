@@ -37,8 +37,8 @@ export default function ConfirmDialog({
                 {/* Warning icon */}
                 <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '16px' }}>
                     <AlertTriangle
-                        color="#eab308"
-                        size={48}
+                        className="confirm-warning-icon"
+                        size={44}
                     />
                 </div>
 

@@ -15,7 +15,7 @@ vNodes is an infinite-canvas node-based thought-mapping and multi-model branchin
 
 ## Strict Visual & Copy Rules
 1. **ZERO EMOJIS ANYWHERE:** Never put emojis in JSX, CSS, tooltips, placeholders, error messages, button labels, or code comments.
-2. **Restrained Dark-Space Aesthetic:** Preserve the dark glassmorphism vibe, but keep it clean and intentional — crisp 1px low-opacity borders, subtle translucency, readable hierarchy. Avoid neon rainbow gradients or heavy outer glow shadows.
+2. **Restrained Dark & Light Aesthetic:** Support both Dark (default) and Light themes via semantic `--vnodes-*` CSS custom properties in `src/index.css` (`[data-theme="dark"]` / `[data-theme="light"]`, persisted in `localStorage` under `vnodes.theme`). Keep both themes clean and intentional — crisp 1px low-opacity borders, subtle glass translucency, WCAG-readable text hierarchy, and zero neon rainbow gradients or heavy outer glow shadows.
 3. **UI Icons vs. Custom Graphics:** Use `lucide-react` for standard UI icons only.
 4. **IMAGE ASSET HANDOFF RULE:** Whenever a feature needs a logo, brand mark, empty-state illustration, or custom visual, DO NOT use emojis, ASCII art, or complex inline SVGs. Instead, wire a clean placeholder `<img src="/assets/<name>.png" alt="..." />` and STOP to output a brief titled `IMAGE_ASSET_NEEDED` specifying:
    - File path (`public/assets/<name>.png`)

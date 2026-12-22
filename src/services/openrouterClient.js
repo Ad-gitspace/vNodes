@@ -66,6 +66,88 @@ export function extractReasoningDelta(delta) {
 }
 
 /**
+ * Accumulate streamed delta.toolCalls chunks into an index-keyed Map.
+ * Safe against partial JSON argument fragments and omitted repeated IDs/names.
+ * @param {Map<number, {index: number, id: string, type: string, function: {name: string, arguments: string}}>} accMap
+ * @param {Array} deltaToolCalls
+ */
+export function accumulateStreamToolCalls(accMap, deltaToolCalls) {
+  if (!(accMap instanceof Map) || !Array.isArray(deltaToolCalls)) return accMap;
+
+  for (const tc of deltaToolCalls) {
+    if (!tc || typeof tc !== 'object') continue;
+    const idx = Number.isInteger(tc.index) ? tc.index : accMap.size;
+    let entry = accMap.get(idx);
+    if (!entry) {
+      entry = {
+        index: idx,
+        id: '',
+        type: 'function',
+        function: { name: '', arguments: '' },
+      };
+      accMap.set(idx, entry);
+    }
+
+    if (typeof tc.id === 'string' && tc.id.length > 0) {
+      entry.id = tc.id;
+    }
+    if (typeof tc.type === 'string' && tc.type.length > 0) {
+      entry.type = tc.type;
+    }
+    if (typeof tc.function?.name === 'string' && tc.function.name.length > 0) {
+      entry.function.name = tc.function.name;
+    }
+    if (typeof tc.function?.arguments === 'string' && tc.function.arguments.length > 0) {
+      entry.function.arguments += tc.function.arguments;
+    }
+  }
+
+  return accMap;
+}
+
+/**
+ * Convert an index-keyed streaming tool-call Map into OpenRouter continuation format.
+ * @param {Map} accMap
+ * @returns {Array<{id: string, type: 'function', function: {name: string, arguments: string}}>}
+ */
+export function finalizeStreamToolCalls(accMap) {
+  if (!(accMap instanceof Map) || accMap.size === 0) return [];
+  return Array.from(accMap.values())
+    .sort((a, b) => a.index - b.index)
+    .filter((entry) => entry.function.name.trim().length > 0)
+    .map((entry) => ({
+      id: entry.id || `call_${entry.index + 1}`,
+      type: 'function',
+      function: {
+        name: entry.function.name.trim(),
+        arguments: entry.function.arguments.trim() || '{}',
+      },
+    }));
+}
+
+/**
+ * Detect HTTP errors indicating that the selected OpenRouter model/endpoint
+ * does not support native function/tool calling.
+ * @param {unknown} err
+ * @returns {boolean}
+ */
+export function isToolUnsupportedError(err) {
+  if (!err) return false;
+  const statusCode = err.statusCode ?? err.status ?? err.code;
+  if (statusCode !== 400 && statusCode !== 404 && statusCode !== 422) {
+    return false;
+  }
+  const rawMessage =
+    err.data_?.error?.message ||
+    err.body?.error?.message ||
+    err.message ||
+    String(err);
+  return /(no endpoints found.*tool|does not support.*(?:tool|function.?call)|tools?.*not supported|unsupported.*tool|function.?call.*not supported|invalid.*tool_choice|unknown.*parameter.*tools?)/i.test(
+    rawMessage
+  );
+}
+
+/**
  * Map SDK / HTTP / stream errors into concise user-facing explanations.
  * @param {unknown} err
  * @returns {string}
@@ -142,6 +224,10 @@ export async function streamChatCompletion({
   sessionId,
   maxCompletionTokens,
   temperature,
+  reasoning: reasoningConfig,
+  tools,
+  toolChoice,
+  parallelToolCalls,
   signal,
   onDelta,
 }) {
@@ -162,6 +248,7 @@ export async function streamChatCompletion({
         : undefined,
   });
 
+  const hasTools = Array.isArray(tools) && tools.length > 0;
   const chatRequest = {
     model: model || DEFAULT_OPENROUTER_MODEL,
     messages,
@@ -169,10 +256,17 @@ export async function streamChatCompletion({
     ...(sessionId ? { sessionId } : {}),
     ...(maxCompletionTokens ? { maxCompletionTokens } : {}),
     ...(temperature !== undefined && temperature !== null ? { temperature } : {}),
+    ...(reasoningConfig && typeof reasoningConfig === 'object' ? { reasoning: reasoningConfig } : {}),
+    ...(hasTools ? { tools } : {}),
+    ...(hasTools && toolChoice ? { toolChoice } : {}),
+    ...(hasTools && parallelToolCalls !== undefined ? { parallelToolCalls } : {}),
   };
 
   let content = '';
   let reasoning = '';
+  const reasoningDetails = [];
+  const toolCallMap = new Map();
+  let finishReason = null;
   let resolvedModel = chatRequest.model;
   let usage = null;
 
@@ -200,14 +294,26 @@ export async function streamChatCompletion({
         resolvedModel = chunk.model;
       }
 
-      const delta = chunk?.choices?.[0]?.delta;
+      const choice = chunk?.choices?.[0];
+      if (choice?.finishReason) {
+        finishReason = choice.finishReason;
+      }
+
+      const delta = choice?.delta;
       const contentDelta = typeof delta?.content === 'string' ? delta.content : '';
       const reasoningDelta = extractReasoningDelta(delta);
       const refusalDelta = typeof delta?.refusal === 'string' ? delta.refusal : '';
+      const hasToolDelta = Array.isArray(delta?.toolCalls) && delta.toolCalls.length > 0;
 
       if (contentDelta) content += contentDelta;
       if (refusalDelta && !contentDelta) content += refusalDelta;
       if (reasoningDelta) reasoning += reasoningDelta;
+      if (Array.isArray(delta?.reasoningDetails) && delta.reasoningDetails.length > 0) {
+        reasoningDetails.push(...delta.reasoningDetails);
+      }
+      if (hasToolDelta) {
+        accumulateStreamToolCalls(toolCallMap, delta.toolCalls);
+      }
 
       if (chunk?.usage) {
         usage = {
@@ -220,12 +326,13 @@ export async function streamChatCompletion({
         };
       }
 
-      if (contentDelta || reasoningDelta || refusalDelta || chunk?.usage) {
+      if (contentDelta || reasoningDelta || refusalDelta || hasToolDelta || chunk?.usage) {
         onDelta?.({
           content,
           reasoning,
           contentDelta: contentDelta || refusalDelta,
           reasoningDelta,
+          toolCallCount: toolCallMap.size,
           usage,
         });
       }
@@ -242,6 +349,9 @@ export async function streamChatCompletion({
   return {
     content,
     reasoning,
+    reasoningDetails,
+    toolCalls: finalizeStreamToolCalls(toolCallMap),
+    finishReason,
     model: resolvedModel,
     usage,
   };

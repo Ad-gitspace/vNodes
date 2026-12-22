@@ -6,9 +6,10 @@
  * ============================================
  */
 
-import { memo, useRef, useState, useEffect } from 'react';
+import { memo, useRef, useState, useEffect, useLayoutEffect } from 'react';
 import { Handle, Position, NodeResizer, useReactFlow, useNodeId } from '@xyflow/react';
 import { Minus, Maximize2, X } from 'lucide-react';
+import { normalizeStyleConfig } from '../utils/nodeStyles';
 
 /**
  * CustomNode - The main node component for the flow editor
@@ -29,8 +30,10 @@ function CustomNode({ data, selected }) {
     // Reference to the node container for measuring size
     const nodeRef = useRef(null);
 
-    // Derive minimized state from node data (single source of truth, survives remounts)
+    // Derive minimized state and optional visual style config from node data
     const isMinimized = !!data.isLocallyMinimized;
+    const styleConfig = normalizeStyleConfig(data.styleConfig);
+    const isAutoOverflow = styleConfig.overflow === 'auto';
     const nodeId = useNodeId(); // Grab the explicit react flow ID
 
     // Inline label editing state
@@ -41,25 +44,42 @@ function CustomNode({ data, selected }) {
     // Ref for the content textarea — used to block wheel zoom via native listener
     const textareaRef = useRef(null);
 
-    // Attach native wheel listener so scroll inside textarea doesn't zoom the canvas.
-    // React's synthetic onWheel fires after React Flow's native listener, so we must
-    // use a native addEventListener to intercept it first.
+    // Attach native wheel listener so scroll inside scrollable textarea doesn't
+    // pan/zoom the canvas. In 'auto' overflow mode, the card expands to fit content.
     useEffect(() => {
         const el = textareaRef.current;
         if (!el) return;
-        const blockZoom = (e) => e.stopPropagation();
+        const blockZoom = (e) => {
+            if (!isAutoOverflow || e.ctrlKey || e.metaKey) {
+                e.stopPropagation();
+            }
+        };
         el.addEventListener('wheel', blockZoom, { passive: true });
         return () => el.removeEventListener('wheel', blockZoom);
-    }, []);
+    }, [isAutoOverflow, isMinimized]);
 
-    // For deleting from inside the node
-    const { setNodes, setEdges } = useReactFlow();
+    // Auto-grow textarea height when overflow mode is 'auto'
+    useLayoutEffect(() => {
+        const el = textareaRef.current;
+        if (!el || isMinimized) return;
+        if (isAutoOverflow) {
+            el.style.height = 'auto';
+            el.style.height = `${Math.max(40, el.scrollHeight)}px`;
+        } else {
+            el.style.height = '';
+        }
+    }, [data.label, isAutoOverflow, isMinimized, styleConfig.fontSize, styleConfig.font, styleConfig.sizePreset]);
+
+    // For updating node label inline
+    const { setNodes } = useReactFlow();
 
     const handleClose = (e) => {
         e.stopPropagation(); // Don't trigger node selection
         if (nodeId) {
-            setNodes((nds) => nds.filter((n) => n.id !== nodeId));
-            setEdges((eds) => eds.filter(edge => edge.source !== nodeId && edge.target !== nodeId));
+            // Route through App.jsx so cascade delete and undo/redo stay atomic
+            window.dispatchEvent(new CustomEvent('nodeDelete', {
+                detail: { nodeId }
+            }));
         }
     };
 
@@ -121,8 +141,8 @@ function CustomNode({ data, selected }) {
                 minWidth={150}
                 minHeight={80}
                 isVisible={selected && !isMinimized}
-                lineClassName="border-[#0078d7]"
-                handleClassName="bg-white border-[#0078d7]"
+                lineClassName="node-resizer-line"
+                handleClassName="node-resizer-handle"
             />
 
             {/* Top connection handle — hidden when node is Root */}
@@ -134,11 +154,21 @@ function CustomNode({ data, selected }) {
                 />
             )}
 
-            {/* Main window container */}
+            {/* Main window container — inner surface handles shape clipping so outer handles stay unclipped */}
             <div
                 ref={nodeRef}
                 className={`custom-node ${data.isGlowing ? 'glowing' : ''} ${isMinimized ? 'minimized' : ''}`}
+                data-node-color={styleConfig.color}
+                data-node-font={styleConfig.font}
+                data-node-shape={styleConfig.shape}
+                data-node-overflow={styleConfig.overflow}
+                style={
+                    typeof styleConfig.fontSize === 'number'
+                        ? { '--node-font-size': `${styleConfig.fontSize}px` }
+                        : undefined
+                }
             >
+                <div className="custom-node-surface">
                 {/* Window Title Bar */}
                 <div className="window-title-bar custom-drag-handle">
                     {/* Inline-editable label: click to edit, Enter/blur to save */}
@@ -181,7 +211,7 @@ function CustomNode({ data, selected }) {
                     <div className="window-content-area">
                         <textarea
                             ref={textareaRef}
-                            className="node-inline-textarea nodrag"
+                            className={`node-inline-textarea nodrag ${isAutoOverflow ? 'node-inline-textarea--auto' : 'nowheel'}`}
                             value={data.label || ''}
                             placeholder="What's your thought..."
                             onChange={(e) => {
@@ -198,6 +228,7 @@ function CustomNode({ data, selected }) {
                         />
                     </div>
                 )}
+                </div>
             </div>
 
             {/* Bottom connection handle — hidden when node is Final */}

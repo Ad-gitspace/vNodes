@@ -9,6 +9,7 @@ import {
   GitMerge,
   AlertTriangle,
   Crosshair,
+  PanelRight,
 } from 'lucide-react';
 
 /**
@@ -17,7 +18,9 @@ import {
  * and lets users read long markdown/text comfortably or extend the branch directly.
  */
 export default function ThreadDrawer({
-  isOpen,
+  phase = 'closed',
+  originRect = null,
+  showPillGhost = true,
   selectedNode,
   threadNodes,
   memoryStats,
@@ -32,21 +35,56 @@ export default function ThreadDrawer({
   const scrollRef = useRef(null);
   const inputRef = useRef(null);
 
+  const isVisible = phase !== 'closed';
+  const isOpen = phase === 'open';
+  const isCollapsedFrame = phase === 'opening' || phase === 'closing';
+
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
     const stopWheel = (e) => e.stopPropagation();
     el.addEventListener('wheel', stopWheel, { passive: true });
     return () => el.removeEventListener('wheel', stopWheel);
-  }, [isOpen]);
+  }, [isVisible]);
 
   useEffect(() => {
-    if (isOpen && scrollRef.current) {
+    if (isVisible && scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [isOpen, selectedNode?.id, threadNodes.length, selectedNode?.data?.response]);
+  }, [isVisible, selectedNode?.id, threadNodes.length, selectedNode?.data?.response]);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (!isOpen && phase !== 'opening') return;
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose?.();
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isOpen, phase, onClose]);
+
+  if (!isVisible) return null;
+
+  let morphStyle;
+  if (isCollapsedFrame && originRect && typeof window !== 'undefined') {
+    const right = Math.max(0, window.innerWidth - (originRect.left + originRect.width));
+    morphStyle = {
+      top: `${originRect.top}px`,
+      right: `${right}px`,
+      width: `${originRect.width}px`,
+      height: `${originRect.height}px`,
+      borderRadius: '9px',
+      backgroundColor: 'var(--vnodes-surface)',
+      borderTopWidth: '1px',
+      borderRightWidth: '1px',
+      borderBottomWidth: '1px',
+      borderLeftWidth: '1px',
+      borderColor: 'var(--vnodes-border)',
+      boxShadow: 'var(--vnodes-shadow-md)',
+    };
+  }
 
   const handleSubmit = (e) => {
     e?.preventDefault();
@@ -61,8 +99,21 @@ export default function ThreadDrawer({
   };
 
   return (
-    <aside className="nc-drawer" aria-label="Branch Thread and Inspector">
-      <div className="nc-drawer-header">
+    <aside
+      className={`nc-drawer nc-drawer--${phase}`}
+      style={morphStyle}
+      aria-label="Branch Thread and Inspector"
+      aria-hidden={!isOpen && phase === 'closing'}
+    >
+      {showPillGhost && (
+        <div className="nc-drawer-pill-ghost" aria-hidden="true">
+          <PanelRight size={13} />
+          <span>Thread</span>
+        </div>
+      )}
+
+      <div className="nc-drawer-inner">
+        <div className="nc-drawer-header">
         <div className="nc-drawer-title-group">
           <div className="nc-drawer-title-row">
             <span className="nc-drawer-dot" />
@@ -83,9 +134,9 @@ export default function ThreadDrawer({
 
         <button
           type="button"
-          className="nc-icon-btn"
+          className="nc-icon-btn nc-drawer-close-btn"
           onClick={onClose}
-          title="Close Branch Thread drawer"
+          title="Close Branch Thread drawer (Esc)"
           aria-label="Close drawer"
         >
           <X size={15} />
@@ -222,6 +273,7 @@ export default function ThreadDrawer({
           </div>
         </form>
       )}
+      </div>
     </aside>
   );
 }

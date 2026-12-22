@@ -227,7 +227,8 @@ function ChatNode({ data, selected }) {
                 className="nc-win-btn"
                 onClick={(e) => {
                   e.stopPropagation();
-                  callbacks.onOpenThread?.(nodeId);
+                  const originRect = e.currentTarget.getBoundingClientRect();
+                  callbacks.onOpenThread?.(nodeId, originRect);
                 }}
                 title="Inspect full branch thread"
                 aria-label="Inspect thread"
@@ -278,7 +279,7 @@ function ChatNode({ data, selected }) {
                 <div className="nc-ask-editor nodrag">
                   <textarea
                     ref={promptRef}
-                    className="nc-ask-textarea nodrag"
+                    className="nc-ask-textarea nodrag nowheel"
                     value={promptDraft}
                     placeholder="Ask or extend from this point... (Ctrl+Enter to send)"
                     rows={2}
@@ -329,7 +330,7 @@ function ChatNode({ data, selected }) {
                   </div>
                 </div>
               ) : (
-                <div className="nc-ask-readonly">{data.prompt || '(Empty prompt)'}</div>
+                <div className="nc-ask-readonly nowheel">{data.prompt || '(Empty prompt)'}</div>
               )}
             </div>
 
@@ -351,7 +352,7 @@ function ChatNode({ data, selected }) {
                   </span>
                 </button>
                 {showReasoning && hasReasoning && (
-                  <div className="nc-reasoning-content">{data.reasoning}</div>
+                  <div className="nc-reasoning-content nowheel">{data.reasoning}</div>
                 )}
               </div>
             )}
@@ -374,7 +375,7 @@ function ChatNode({ data, selected }) {
             )}
 
             {/* Response Area */}
-            <div ref={responseScrollRef} className="nc-response-box nodrag">
+            <div ref={responseScrollRef} className="nc-response-box nodrag nowheel">
               {status === 'error' && (
                 <div className="nc-error-banner">
                   <AlertCircle size={13} />

@@ -9,12 +9,35 @@
 import dagre from 'dagre';
 
 /**
+ * Resolves a node's rendered width and height with priority:
+ * React Flow v12 measured dimensions -> explicit numeric style -> node width/height -> fallback.
+ */
+export function getNodeDimensions(node, fallbackWidth = 180, fallbackHeight = 80) {
+    const rawWidth =
+        node?.measured?.width ??
+        (typeof node?.style?.width === 'number' ? node.style.width : undefined) ??
+        node?.width;
+    const rawHeight =
+        node?.measured?.height ??
+        (typeof node?.style?.height === 'number' ? node.style.height : undefined) ??
+        node?.height;
+
+    const width = Number(rawWidth);
+    const height = Number(rawHeight);
+
+    return {
+        width: Number.isFinite(width) && width > 0 ? width : fallbackWidth,
+        height: Number.isFinite(height) && height > 0 ? height : fallbackHeight,
+    };
+}
+
+/**
  * Automatically arranges nodes in a tree layout using dagre
  * 
  * HOW IT WORKS:
  * 1. Create a new directed graph
- * 2. Add all nodes to the graph with their dimensions
- * 3. Add all edges (connections) to the graph
+ * 2. Add all nodes to the graph with their actual measured dimensions
+ * 3. Add all valid edges (connections) to the graph
  * 4. Run dagre's layout algorithm
  * 5. Extract the new positions and return updated nodes
  * 
@@ -49,20 +72,22 @@ export function getLayoutedNodes(nodes, edges, options = {}) {
         marginy: 50,         // Top/bottom margin
     });
 
-    // Add all nodes to the dagre graph
-    // Each node needs an id and dimensions (width, height)
-    nodes.forEach((node) => {
-        // Use the node's actual dimensions if available, otherwise use defaults
-        const width = node.width || nodeWidth;
-        const height = node.height || nodeHeight;
+    const nodeIds = new Set();
+    const dimsById = new Map();
 
-        dagreGraph.setNode(node.id, { width, height });
+    // Add all nodes to the dagre graph with their real rendered dimensions
+    nodes.forEach((node) => {
+        const dims = getNodeDimensions(node, nodeWidth, nodeHeight);
+        nodeIds.add(node.id);
+        dimsById.set(node.id, dims);
+        dagreGraph.setNode(node.id, { width: dims.width, height: dims.height });
     });
 
-    // Add all edges to the dagre graph
-    // Each edge needs a source and target node id
+    // Add only edges whose endpoints both exist in the node set
     edges.forEach((edge) => {
-        dagreGraph.setEdge(edge.source, edge.target);
+        if (nodeIds.has(edge.source) && nodeIds.has(edge.target)) {
+            dagreGraph.setEdge(edge.source, edge.target);
+        }
     });
 
     // Run the dagre layout algorithm
@@ -73,11 +98,11 @@ export function getLayoutedNodes(nodes, edges, options = {}) {
     const layoutedNodes = nodes.map((node) => {
         // Get the node's position from dagre
         const nodeWithPosition = dagreGraph.node(node.id);
+        if (!nodeWithPosition) return node;
 
         // dagre gives us center positions, but React Flow uses top-left
-        // So we need to offset by half the width/height
-        const width = node.width || nodeWidth;
-        const height = node.height || nodeHeight;
+        // So we need to offset by half the actual width/height used in layout
+        const { width, height } = dimsById.get(node.id);
 
         return {
             ...node,
@@ -109,8 +134,7 @@ export function getNodesBounds(nodes) {
     let maxY = -Infinity;
 
     nodes.forEach((node) => {
-        const width = node.width || 180;
-        const height = node.height || 80;
+        const { width, height } = getNodeDimensions(node, 180, 80);
 
         minX = Math.min(minX, node.position.x);
         maxX = Math.max(maxX, node.position.x + width);

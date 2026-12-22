@@ -14,6 +14,8 @@ import {
     Map,
     Anchor,
     Flag,
+    Palette,
+    Copy,
 } from 'lucide-react';
 
 export default function ContextMenu({
@@ -33,6 +35,8 @@ export default function ContextMenu({
     showMiniMap,
     onMakeRoot,
     onMakeFinal,
+    onEditStyle,
+    onDuplicate,
     onClose,
 }) {
     const handleClick = (action) => {
@@ -116,13 +120,31 @@ export default function ContextMenu({
                             </div>
                         )}
 
-                        {/* ── Divider before delete ── */}
+                        {/* ── Divider before edit/delete ── */}
                         {(!hasParent || !hasChild) && <div className="context-menu-divider" />}
+
+                        {onDuplicate && (
+                            <div
+                                className="context-menu-item"
+                                onClick={() => handleClick(() => onDuplicate(nodeId))}
+                                title="Duplicate node and its descendants (Shift+D)"
+                            >
+                                <Copy />
+                                <span>Duplicate Branch</span>
+                            </div>
+                        )}
 
                         <div
                             className="context-menu-item"
+                            onClick={() => handleClick(() => onEditStyle?.(nodeId, { x, y }))}
+                        >
+                            <Palette />
+                            <span>Edit Style</span>
+                        </div>
+
+                        <div
+                            className="context-menu-item context-menu-item--danger"
                             onClick={() => handleClick(() => onDelete(nodeId))}
-                            style={{ color: 'rgba(239, 68, 68, 0.9)' }}
                         >
                             <Trash2 />
                             <span>Delete Node</span>

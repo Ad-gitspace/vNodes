@@ -12,7 +12,7 @@
  * ============================================
  */
 
-import { useState, useCallback, useRef, useEffect } from 'react';
+import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import {
   ReactFlow,
   Background,
@@ -25,16 +25,19 @@ import {
   ReactFlowProvider,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { X, Plus } from 'lucide-react';
+import { X, Plus, Minimize2 } from 'lucide-react';
 
 // Custom components
 import CustomNode from './components/CustomNode';
 import Toolbar from './components/Toolbar';
-import ProductTabs from './components/ProductTabs';
+import ProductTabs, { WORKSPACES } from './components/ProductTabs';
 import ContextMenu from './components/ContextMenu';
 import ConfirmDialog from './components/ConfirmDialog';
 import ScriptPanel from './components/ScriptPanel';
+import NodeStylePopover from './components/NodeStylePopover';
 import { NodeChatWorkspace } from './features/node-chat';
+import { AutoNodeWorkspace } from './features/auto-node';
+import { HelpWorkspace } from './features/help';
 
 // Utilities
 import { getLayoutedNodes } from './utils/layout';
@@ -43,7 +46,19 @@ import {
   getChildIds,
   findPathBFS,
   getDescendants,
+  getCascadeDeleteIds,
+  duplicateSubtree,
 } from './utils/graphHelpers';
+import {
+  SHARED_REACT_FLOW_PROPS,
+  selectAllVisibleNodes,
+  handleCanvasKeyboardShortcut,
+  isEditableElement,
+} from './utils/canvasShared';
+import {
+  getSharedStyleConfig,
+  applyStylePatch,
+} from './utils/nodeStyles';
 
 /**
  * Define custom node types
@@ -101,7 +116,7 @@ const initialEdges = [
  * FlowEditor - The main canvas component
  * Wrapped in ReactFlowProvider for access to React Flow instance
  */
-function FlowEditor({ savedStateRef }) {
+function FlowEditor({ savedStateRef, isActive = true }) {
   // ═══════════════════════════════════════════
   // STATE MANAGEMENT
   // ═══════════════════════════════════════════
@@ -120,6 +135,8 @@ function FlowEditor({ savedStateRef }) {
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);  // Clear all dialog
   const [showMiniMap, setShowMiniMap] = useState(false);      // Minimap toggle
   const [showScriptPanel, setShowScriptPanel] = useState(false); // Script editor panel
+  const [showMasterEdit, setShowMasterEdit] = useState(false);
+  const [nodeStyleEditor, setNodeStyleEditor] = useState(null); // { nodeId, x, y } | null
 
   // Context menu state
   const [contextMenu, setContextMenu] = useState(null);
@@ -135,27 +152,62 @@ function FlowEditor({ savedStateRef }) {
   const reactFlowInstance = useReactFlow();
   const reactFlowWrapper = useRef(null);
 
+  const selectedNodes = useMemo(
+    () => nodes.filter((n) => n.selected && !n.hidden),
+    [nodes]
+  );
+  const selectedIds = useMemo(
+    () => selectedNodes.map((n) => n.id),
+    [selectedNodes]
+  );
+  const masterStyleValue = useMemo(
+    () => getSharedStyleConfig(selectedNodes),
+    [selectedNodes]
+  );
+  const individualStyleNode = useMemo(
+    () => (nodeStyleEditor ? nodes.find((n) => n.id === nodeStyleEditor.nodeId) || null : null),
+    [nodes, nodeStyleEditor]
+  );
+  const individualStyleValue = useMemo(
+    () => (individualStyleNode ? getSharedStyleConfig([individualStyleNode]) : null),
+    [individualStyleNode]
+  );
+
+  // Synchronous refs so atomic delete and edge-change guards never read stale state
+  const nodesRef = useRef(nodes);
+  const edgesRef = useRef(edges);
+  nodesRef.current = nodes;
+  edgesRef.current = edges;
+
   // ═══════════════════════════════════════════
   // UNDO / REDO HISTORY
   // ═══════════════════════════════════════════
 
   // History + future stacks stored in refs — no re-render cost
   const historyStack = useRef([{
-    nodes: initialNodes.map(n => ({ ...n })),
-    edges: initialEdges.map(e => ({ ...e })),
+    nodes: (savedStateRef?.current?.nodes ?? initialNodes).map(n => ({ ...n })),
+    edges: (savedStateRef?.current?.edges ?? initialEdges).map(e => ({ ...e })),
   }]);
   const futureStack = useRef([]);
-  // Flag to suppress snapshot after undo/redo restores state
+  // Flag to suppress snapshot after undo/redo restores state or atomic delete commits one
   const isUndoRedo = useRef(false);
+  const isHistoryDirty = useRef(false);
+  const hasInitializedHistory = useRef(false);
   const snapshotTimer = useRef(null);
 
   // Debounced snapshot: waits 400ms after last change before saving
   // This prevents every drag frame / keystroke from creating a history entry
   useEffect(() => {
-    if (isUndoRedo.current) {
-      isUndoRedo.current = false; // Reset flag, skip this snapshot
+    if (!hasInitializedHistory.current) {
+      hasInitializedHistory.current = true;
       return;
     }
+    if (isUndoRedo.current) {
+      isUndoRedo.current = false; // Reset flag, skip this snapshot
+      isHistoryDirty.current = false;
+      return;
+    }
+    isHistoryDirty.current = true;
     clearTimeout(snapshotTimer.current);
     snapshotTimer.current = setTimeout(() => {
       const snapshot = {
@@ -167,12 +219,15 @@ function FlowEditor({ savedStateRef }) {
         snapshot,
       ];
       futureStack.current = []; // New action clears redo stack
+      isHistoryDirty.current = false;
     }, 400);
     return () => clearTimeout(snapshotTimer.current);
   }, [nodes, edges]);
 
   const undo = useCallback(() => {
     if (historyStack.current.length <= 1) return; // Nothing to undo
+    clearTimeout(snapshotTimer.current);
+    isHistoryDirty.current = false;
     const current = historyStack.current[historyStack.current.length - 1];
     const prev = historyStack.current[historyStack.current.length - 2];
     // Move current state to future, step back to prev
@@ -185,6 +240,8 @@ function FlowEditor({ savedStateRef }) {
 
   const redo = useCallback(() => {
     if (futureStack.current.length === 0) return; // Nothing to redo
+    clearTimeout(snapshotTimer.current);
+    isHistoryDirty.current = false;
     const next = futureStack.current[0];
     historyStack.current = [...historyStack.current, next];
     futureStack.current = futureStack.current.slice(1);
@@ -213,26 +270,63 @@ function FlowEditor({ savedStateRef }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Keyboard shortcuts for undo / redo
+  const duplicateNodesAtomic = useCallback(
+    (nodeIds) => {
+      const currentNodes = nodesRef.current;
+      const currentEdges = edgesRef.current;
+      const res = duplicateSubtree(currentNodes, currentEdges, nodeIds, {
+        idPrefix: 'node_',
+        gapX: 64,
+      });
+      if (!res.ok) return;
+
+      clearTimeout(snapshotTimer.current);
+      if (isHistoryDirty.current) {
+        historyStack.current = [
+          ...historyStack.current.slice(-49),
+          {
+            nodes: currentNodes.map((n) => ({ ...n })),
+            edges: currentEdges.map((e) => ({ ...e })),
+          },
+        ];
+      }
+      historyStack.current = [
+        ...historyStack.current.slice(-49),
+        {
+          nodes: res.nextNodes.map((n) => ({ ...n })),
+          edges: res.nextEdges.map((e) => ({ ...e })),
+        },
+      ];
+      futureStack.current = [];
+      isHistoryDirty.current = false;
+      isUndoRedo.current = true;
+
+      nodesRef.current = res.nextNodes;
+      edgesRef.current = res.nextEdges;
+      setNodes(res.nextNodes);
+      setEdges(res.nextEdges);
+    },
+    [setNodes, setEdges]
+  );
+
+  // Keyboard shortcuts for undo / redo / select all / duplicate subtree
   useEffect(() => {
     const handleKeyDown = (e) => {
-      // Let browser handle Ctrl+Z/Y natively when user is typing
-      const tag = document.activeElement?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-
-      const ctrl = e.ctrlKey || e.metaKey;
-      if (ctrl && e.key === 'z' && !e.shiftKey) {
-        e.preventDefault();
-        undo();
-      }
-      if (ctrl && (e.key === 'y' || (e.key === 'z' && e.shiftKey))) {
-        e.preventDefault();
-        redo();
-      }
+      handleCanvasKeyboardShortcut(e, {
+        isActive,
+        undo,
+        redo,
+        onSelectAll: () => setNodes(selectAllVisibleNodes),
+        onDuplicate: () => {
+          const ids = nodesRef.current.filter((n) => n.selected && !n.hidden).map((n) => n.id);
+          if (ids.length > 0) duplicateNodesAtomic(ids);
+        },
+        isBlocked: Boolean(showScriptPanel || maximizedNode || showConfirmDialog),
+      });
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [undo, redo]);
+  }, [isActive, undo, redo, setNodes, duplicateNodesAtomic, showScriptPanel, maximizedNode, showConfirmDialog]);
 
   // ═══════════════════════════════════════════
   // FULLSCREEN HANDLING
@@ -251,6 +345,19 @@ function FlowEditor({ savedStateRef }) {
     }
   }, []);
 
+  // Close maximized node modal on Escape
+  useEffect(() => {
+    if (!maximizedNode) return;
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setMaximizedNode(null);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [maximizedNode]);
+
   // Listen for fullscreen changes (e.g., user presses Escape)
   useEffect(() => {
     const handleFullscreenChange = () => {
@@ -261,8 +368,58 @@ function FlowEditor({ savedStateRef }) {
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
   }, []);
 
-  // Listen for maximize & minimize events from inner nodes
+  /**
+   * Atomically delete one or more nodes, cascading through hidden/collapsed
+   * subtrees (see getCascadeDeleteIds in graphHelpers.js) and committing a
+   * single undo/redo snapshot.
+   */
+  const deleteNodesAtomic = useCallback(
+    (nodeIds) => {
+      const currentNodes = nodesRef.current;
+      const currentEdges = edgesRef.current;
+      const deleteSet = getCascadeDeleteIds(nodeIds, currentNodes, currentEdges);
+      if (deleteSet.size === 0) return;
+
+      const nextNodes = currentNodes.filter((n) => !deleteSet.has(n.id));
+      const nextEdges = currentEdges.filter(
+        (e) => !deleteSet.has(e.source) && !deleteSet.has(e.target)
+      );
+
+      clearTimeout(snapshotTimer.current);
+      if (isHistoryDirty.current) {
+        historyStack.current = [
+          ...historyStack.current.slice(-49),
+          {
+            nodes: currentNodes.map((n) => ({ ...n })),
+            edges: currentEdges.map((e) => ({ ...e })),
+          },
+        ];
+      }
+      historyStack.current = [
+        ...historyStack.current.slice(-49),
+        {
+          nodes: nextNodes.map((n) => ({ ...n })),
+          edges: nextEdges.map((e) => ({ ...e })),
+        },
+      ];
+      futureStack.current = [];
+      isHistoryDirty.current = false;
+      isUndoRedo.current = true;
+
+      nodesRef.current = nextNodes;
+      edgesRef.current = nextEdges;
+      setNodes(nextNodes);
+      setEdges(nextEdges);
+      setPathSourceNode((prev) => (prev && deleteSet.has(prev) ? null : prev));
+      setMaximizedNode((prev) => (prev && deleteSet.has(prev.id) ? null : prev));
+    },
+    [setNodes, setEdges]
+  );
+
+  // Listen for maximize, minimize & delete events from inner nodes (active workspace only)
   useEffect(() => {
+    if (!isActive) return;
+
     const handleNodeMaximize = (e) => {
       const nodeHtmlId = e.detail.nodeId;
       const fullNodeData = nodes.find(n => n.id === nodeHtmlId);
@@ -306,13 +463,20 @@ function FlowEditor({ savedStateRef }) {
       }));
     };
 
+    const handleNodeDelete = (e) => {
+      const nodeId = e.detail?.nodeId;
+      if (nodeId) deleteNodesAtomic([nodeId]);
+    };
+
     window.addEventListener('nodeMaximize', handleNodeMaximize);
     window.addEventListener('nodeMinimizeToggle', handleNodeMinimizeToggle);
+    window.addEventListener('nodeDelete', handleNodeDelete);
     return () => {
       window.removeEventListener('nodeMaximize', handleNodeMaximize);
       window.removeEventListener('nodeMinimizeToggle', handleNodeMinimizeToggle);
+      window.removeEventListener('nodeDelete', handleNodeDelete);
     };
-  }, [nodes, edges, setNodes]);
+  }, [isActive, nodes, edges, setNodes, deleteNodesAtomic]);
 
   // ═══════════════════════════════════════════
   // CONNECTION HANDLING
@@ -638,20 +802,80 @@ function FlowEditor({ savedStateRef }) {
     });
   }, [reactFlowInstance, setNodes]);
 
+  // Intercept React Flow Delete-key removals so cascade delete stays atomic
+  const handleNodesChange = useCallback(
+    (changes) => {
+      const removeIds = changes
+        .filter((c) => c.type === 'remove')
+        .map((c) => c.id);
+
+      if (removeIds.length > 0) {
+        const otherChanges = changes.filter((c) => c.type !== 'remove');
+        if (otherChanges.length > 0) {
+          onNodesChange(otherChanges);
+        }
+        deleteNodesAtomic(removeIds);
+        return;
+      }
+
+      onNodesChange(changes);
+    },
+    [onNodesChange, deleteNodesAtomic]
+  );
+
+  // Skip redundant remove changes for edges already purged by deleteNodesAtomic
+  const handleEdgesChange = useCallback(
+    (changes) => {
+      const filtered = changes.filter(
+        (c) => c.type !== 'remove' || edgesRef.current.some((e) => e.id === c.id)
+      );
+      if (filtered.length === 0) return;
+      onEdgesChange(filtered);
+    },
+    [onEdgesChange]
+  );
+
   /**
-   * Delete a node and its connected edges
-   * 
+   * Delete a node and any cascaded hidden/collapsed subtree + connected edges
+   *
    * @param {string} nodeId - ID of node to delete
    */
   const deleteNode = useCallback(
     (nodeId) => {
-      setNodes((nds) => nds.filter((n) => n.id !== nodeId));
-      setEdges((eds) =>
-        eds.filter((e) => e.source !== nodeId && e.target !== nodeId)
+      deleteNodesAtomic([nodeId]);
+    },
+    [deleteNodesAtomic]
+  );
+
+  /**
+   * Apply a styleConfig patch (or null to reset) to target node IDs.
+   * Commits one clean history snapshot via the existing 400ms debounce
+   * (flushing dirty pre-edit state only when necessary) so rapid tweaks
+   * never flood the Undo/Redo stack.
+   */
+  const applyStyleToNodes = useCallback(
+    (targetIds, patch) => {
+      if (!Array.isArray(targetIds) || targetIds.length === 0) return;
+      const targetSet = new Set(targetIds);
+      setNodes((nds) =>
+        nds.map((n) =>
+          targetSet.has(n.id)
+            ? applyStylePatch(n, patch, { fallbackWidth: NODE_W, fallbackHeight: NODE_H })
+            : n
+        )
       );
     },
-    [setNodes, setEdges]
+    [setNodes]
   );
+
+  const openIndividualStyleEditor = useCallback((nodeId, coords) => {
+    setShowMasterEdit(false);
+    const maxW = 286;
+    const maxH = 520;
+    const x = Math.min(Math.max(12, coords?.x ?? 120), Math.max(12, window.innerWidth - maxW));
+    const y = Math.min(Math.max(62, coords?.y ?? 120), Math.max(62, window.innerHeight - maxH));
+    setNodeStyleEditor({ nodeId, x, y });
+  }, []);
 
   const setWindowLabel = useCallback((nodeId) => {
     const labelText = window.prompt("Enter Window Label text:");
@@ -693,17 +917,44 @@ function FlowEditor({ savedStateRef }) {
 
   /**
    * Automatically arrange nodes using dagre algorithm
-   * Organizes messy graphs into clean tree structures
+   * Uses live unscaled DOM / measured dimensions so expanded or styled nodes never overlap
    */
   const autoArrange = useCallback(() => {
-    if (nodes.length === 0) return;
-    // Get new positions from dagre
-    const layoutedNodes = getLayoutedNodes(nodes, edges, {
+    const liveNodes = reactFlowInstance.getNodes();
+    const sourceNodes = liveNodes.length > 0 ? liveNodes : nodes;
+    if (sourceNodes.length === 0) return;
+
+    const wrapperEl = reactFlowWrapper.current;
+    const nodesWithLiveSizes = sourceNodes.map((node) => {
+      if (node.hidden) return node;
+      let domWidth;
+      let domHeight;
+      if (wrapperEl) {
+        const escapedId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(String(node.id))
+          : String(node.id).replace(/"/g, '\\"');
+        const el = wrapperEl.querySelector(`.react-flow__node[data-id="${escapedId}"]`);
+        if (el && el.offsetWidth > 0 && el.offsetHeight > 0) {
+          domWidth = el.offsetWidth;
+          domHeight = el.offsetHeight;
+        }
+      }
+      if (domWidth && domHeight) {
+        return {
+          ...node,
+          measured: { ...(node.measured || {}), width: domWidth, height: domHeight },
+        };
+      }
+      return node;
+    });
+
+    // Get new positions from dagre using true rendered node sizes
+    const layoutedNodes = getLayoutedNodes(nodesWithLiveSizes, edges, {
       direction: 'TB',  // Top to bottom
-      nodeWidth: 180,
-      nodeHeight: 80,
-      rankSep: 100,     // Vertical spacing
-      nodeSep: 60,      // Horizontal spacing
+      nodeWidth: NODE_W,
+      nodeHeight: NODE_H,
+      rankSep: 96,      // Vertical spacing
+      nodeSep: 64,      // Horizontal spacing
     });
 
     // Update nodes with new positions
@@ -947,7 +1198,12 @@ function FlowEditor({ savedStateRef }) {
 
   return (
     <div
-      style={{ width: '100%', height: '100%', position: 'relative' }}
+      className="canvas-root"
+      style={{
+        width: '100%',
+        height: '100%',
+        position: 'relative',
+      }}
       ref={reactFlowWrapper}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -962,8 +1218,8 @@ function FlowEditor({ savedStateRef }) {
       <ReactFlow
         nodes={nodes}
         edges={edges}
-        onNodesChange={onNodesChange}
-        onEdgesChange={onEdgesChange}
+        onNodesChange={handleNodesChange}
+        onEdgesChange={handleEdgesChange}
         onConnect={onConnect}
         onConnectEnd={onConnectEnd}
         onNodeClick={onNodeClick}
@@ -983,42 +1239,33 @@ function FlowEditor({ savedStateRef }) {
         fitViewOptions={{ padding: 1, minZoom: 0.1, maxZoom: 1 }}
         // Customize default edge appearance
         defaultEdgeOptions={{
-          style: { stroke: 'rgba(80,160,255,0.75)', strokeWidth: 2 },
+          style: { stroke: 'var(--vnodes-edge)', strokeWidth: 2 },
           type: 'default',
-          pathOptions: { curvature: 0.5 },   // ← change THIS number
+          pathOptions: { curvature: 0.5 },
         }}
-
-        // Keyboard shortcuts
-        deleteKeyCode={['Delete']}
         // Zoom range — expanded so start zoom is in the middle
         minZoom={0.1}
         maxZoom={8}
-        // Smooth panning & selection
-        selectionOnDrag={true}
-        panOnDrag={[1, 2]}
         // Removed snapToGrid — was causing sudden jumps on resize/drag
         nodeDragThreshold={1}
+        {...SHARED_REACT_FLOW_PROPS}
       >
-        {/* Dots background - Space theme */}
+        {/* Dots background */}
         <Background
           variant="dots"
           gap={20}
           size={1}
-          color="rgba(255,255,255,0.3)"
+          color="var(--vnodes-dot-color)"
         />
 
         {/* Zoom controls in bottom-left */}
-        <Controls
-          showInteractive={false}
-          style={{ background: 'rgba(0,0,0,0.8)', border: '1px solid rgba(255,255,255,0.2)' }}
-        />
+        <Controls showInteractive={false} />
 
         {/* Minimap in bottom-right */}
         {showMiniMap && (
           <MiniMap
-            nodeColor="#aaa"
-            maskColor="rgba(0,0,0,0.5)"
-            style={{ background: 'rgba(0,0,0,0.8)', border: '1px solid rgba(255,255,255,0.2)' }}
+            nodeColor="var(--vnodes-minimap-node)"
+            maskColor="var(--vnodes-minimap-mask)"
           />
         )}
       </ReactFlow>
@@ -1060,7 +1307,47 @@ function FlowEditor({ savedStateRef }) {
         onOpenScript={() => setShowScriptPanel(true)}
         onAddNode={addNodeAtCenter}
         nodeCount={nodes.length}
+        selectedCount={selectedIds.length}
+        isMasterEditOpen={showMasterEdit}
+        onToggleMasterEdit={() => {
+          setNodeStyleEditor(null);
+          setShowMasterEdit((prev) => !prev);
+        }}
       />
+
+      {/* Master Edit Popover (applies to all selected nodes) */}
+      {showMasterEdit && (
+        <NodeStylePopover
+          className="style-popover--master"
+          title="Master Edit"
+          subtitle={
+            selectedIds.length > 0
+              ? `${selectedIds.length} selected`
+              : '0 selected'
+          }
+          value={masterStyleValue}
+          disabled={selectedIds.length === 0}
+          emptyMessage="Select one or more nodes (click, drag-box, or Ctrl+A) to edit them together."
+          onChange={(patch) => applyStyleToNodes(selectedIds, patch)}
+          onReset={() => applyStyleToNodes(selectedIds, null)}
+          onClose={() => setShowMasterEdit(false)}
+          ignoreSelector=".toolbar-btn--master-edit"
+        />
+      )}
+
+      {/* Individual Node Edit Popover (opened from node context menu) */}
+      {nodeStyleEditor && individualStyleNode && (
+        <NodeStylePopover
+          className="style-popover--floating"
+          style={{ left: `${nodeStyleEditor.x}px`, top: `${nodeStyleEditor.y}px` }}
+          title="Edit Node"
+          subtitle={individualStyleNode.data?.windowLabel || individualStyleNode.id}
+          value={individualStyleValue}
+          onChange={(patch) => applyStyleToNodes([individualStyleNode.id], patch)}
+          onReset={() => applyStyleToNodes([individualStyleNode.id], null)}
+          onClose={() => setNodeStyleEditor(null)}
+        />
+      )}
 
       {/* Context Menu (shown on right-click) */}
       {contextMenu && (
@@ -1079,21 +1366,32 @@ function FlowEditor({ savedStateRef }) {
           showMiniMap={showMiniMap}
           onMakeRoot={toggleRootNode}
           onMakeFinal={toggleFinalNode}
+          onEditStyle={openIndividualStyleEditor}
+          onDuplicate={(id) => duplicateNodesAtomic([id])}
           onClose={closeContextMenu}
         />
       )}
 
       {/* Maximized Node Modal */}
       {maximizedNode && (
-        <div className="max-modal-overlay">
-          <div className="max-modal-container">
-
+        <div
+          className="max-modal-overlay"
+          onClick={() => setMaximizedNode(null)}
+        >
+          <div
+            className="max-modal-container"
+            role="dialog"
+            aria-modal="true"
+            aria-label={maximizedNode.data.windowLabel || 'Maximized node'}
+            onClick={(e) => e.stopPropagation()}
+          >
             {/* Title Bar */}
             <div className="max-modal-titlebar">
+              <span className="max-modal-badge">NODE</span>
               <input
                 className="max-title-input"
                 value={maximizedNode.data.windowLabel || ''}
-                placeholder="Window name..."
+                placeholder="Node title..."
                 onChange={(e) => {
                   const val = e.target.value;
                   setMaximizedNode((prev) => ({ ...prev, data: { ...prev.data, windowLabel: val } }));
@@ -1102,12 +1400,26 @@ function FlowEditor({ savedStateRef }) {
                   ));
                 }}
               />
-              <button
-                className="max-modal-close"
-                onClick={() => setMaximizedNode(null)}
-              >
-                <X strokeWidth={4} size={18} color="#202020" />
-              </button>
+              <div className="max-modal-actions">
+                <button
+                  type="button"
+                  className="max-modal-btn"
+                  onClick={() => setMaximizedNode(null)}
+                  title="Restore to canvas (Esc)"
+                  aria-label="Restore node to canvas"
+                >
+                  <Minimize2 size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="max-modal-btn max-modal-btn--close"
+                  onClick={() => setMaximizedNode(null)}
+                  title="Close (Esc)"
+                  aria-label="Close maximized node"
+                >
+                  <X size={15} />
+                </button>
+              </div>
             </div>
 
             {/* Content Area */}
@@ -1126,6 +1438,10 @@ function FlowEditor({ savedStateRef }) {
               />
             </div>
 
+            <div className="max-modal-footer">
+              <span>Press Esc or click outside to return to canvas</span>
+              <span>{(maximizedNode.data.label || '').length} chars</span>
+            </div>
           </div>
         </div>
       )}
@@ -1156,44 +1472,234 @@ function FlowEditor({ savedStateRef }) {
   );
 }
 
+const THEME_STORAGE_KEY = 'vnodes.theme';
+const TAB_TRANSITION_MS = 280;
+
+function getInitialTheme() {
+  if (typeof window === 'undefined') return 'dark';
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return stored === 'light' ? 'light' : 'dark';
+  } catch {
+    return 'dark';
+  }
+}
+
+const WORKSPACE_ORDER = WORKSPACES.map((w) => w.id);
+
+function normalizePageId(pageId) {
+  return WORKSPACE_ORDER.includes(pageId) ? pageId : 'canvas';
+}
+
+function getPageIndex(pageId) {
+  const idx = WORKSPACE_ORDER.indexOf(normalizePageId(pageId));
+  return idx >= 0 ? idx : 0;
+}
+
 function getPageFromHash() {
   if (typeof window === 'undefined') return 'canvas';
-  return window.location.hash === '#/node-chat' ? 'node-chat' : 'canvas';
+  const match = WORKSPACES.find((w) => w.hash === window.location.hash);
+  return match ? match.id : 'canvas';
+}
+
+function prefersReducedMotion() {
+  if (typeof window === 'undefined' || !window.matchMedia) return false;
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
 /**
- * App - Root page router separating Canvas (#/canvas) and Node Chat (#/node-chat).
- * Only the active page is mounted at any time so neither workspace's DOM or styles coincide.
+ * App - Root page router separating Canvas (#/canvas), Node Chat (#/node-chat),
+ * and AutoNode (#/auto-node). Performs ordered directional slide transitions
+ * and keeps only one React Flow instance mounted once transitions settle.
  */
 export default function App() {
-  const [activePage, setActivePage] = useState(getPageFromHash);
+  const [theme, setTheme] = useState(getInitialTheme);
+  const [routeState, setRouteState] = useState(() => ({
+    current: getPageFromHash(),
+    outgoing: null,
+    direction: 'forward',
+    animating: false,
+  }));
+  const activePage = routeState.current;
   const canvasStateRef = useRef(null);
+  const transitionTimerRef = useRef(null);
 
   useEffect(() => {
-    const onHashChange = () => setActivePage(getPageFromHash());
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
   }, []);
 
-  const navigateToPage = useCallback((page) => {
-    const targetHash = page === 'node-chat' ? '#/node-chat' : '#/canvas';
-    if (window.location.hash !== targetHash) {
-      window.location.hash = targetHash;
-    }
-    setActivePage(page === 'node-chat' ? 'node-chat' : 'canvas');
+  const commitPageChange = useCallback((nextPage) => {
+    const normalized = normalizePageId(nextPage);
+    setRouteState((prev) => {
+      if (prev.current === normalized) return prev;
+      clearTimeout(transitionTimerRef.current);
+
+      const direction =
+        getPageIndex(normalized) >= getPageIndex(prev.current) ? 'forward' : 'back';
+
+      if (prefersReducedMotion()) {
+        return {
+          current: normalized,
+          outgoing: null,
+          direction,
+          animating: false,
+        };
+      }
+
+      transitionTimerRef.current = setTimeout(() => {
+        setRouteState((curr) => ({
+          ...curr,
+          outgoing: null,
+          animating: false,
+        }));
+      }, TAB_TRANSITION_MS);
+
+      return {
+        current: normalized,
+        outgoing: prev.current,
+        direction,
+        animating: true,
+      };
+    });
   }, []);
+
+  useEffect(() => {
+    const onHashChange = () => commitPageChange(getPageFromHash());
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+      clearTimeout(transitionTimerRef.current);
+    };
+  }, [commitPageChange]);
+
+  const navigateToPage = useCallback(
+    (page) => {
+      const normalized = normalizePageId(page);
+      const targetWorkspace = WORKSPACES.find((w) => w.id === normalized);
+      const targetHash = targetWorkspace ? targetWorkspace.hash : '#/canvas';
+      if (window.location.hash !== targetHash) {
+        window.location.hash = targetHash;
+      }
+      commitPageChange(normalized);
+    },
+    [commitPageChange]
+  );
+
+  // Quick workspace switching via Alt+1 / Alt+2 / Alt+3
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const target = document.activeElement;
+      const inSwitcherMenu =
+        typeof target?.closest === 'function' && Boolean(target.closest('.product-switcher-menu'));
+      if (!inSwitcherMenu && (isEditableElement(target) || isEditableElement(e.target))) return;
+      const num = parseInt(e.key, 10);
+      if (!Number.isInteger(num) || num < 1 || num > WORKSPACES.length) return;
+      e.preventDefault();
+      navigateToPage(WORKSPACES[num - 1].id);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [navigateToPage]);
+
+  const getCanvasSnapshot = useCallback(() => {
+    if (canvasStateRef.current && Array.isArray(canvasStateRef.current.nodes)) {
+      return canvasStateRef.current;
+    }
+    return {
+      nodes: initialNodes,
+      edges: initialEdges,
+      viewport: null,
+    };
+  }, []);
+
+  const handleSendToCanvas = useCallback(
+    (snapshot) => {
+      if (!snapshot || !Array.isArray(snapshot.nodes) || !Array.isArray(snapshot.edges)) {
+        return;
+      }
+      canvasStateRef.current = {
+        nodes: snapshot.nodes.map((n) => ({
+          ...n,
+          type: 'custom',
+          selected: false,
+          data: { ...n.data, isGlowing: false },
+        })),
+        edges: snapshot.edges.map((e) => ({ ...e })),
+        viewport: snapshot.viewport || null,
+      };
+      navigateToPage('canvas');
+    },
+    [navigateToPage]
+  );
+
+  const renderPage = (page, isActive) => {
+    if (page === 'canvas') {
+      return (
+        <ReactFlowProvider>
+          <FlowEditor savedStateRef={canvasStateRef} isActive={isActive} />
+        </ReactFlowProvider>
+      );
+    }
+    if (page === 'auto-node') {
+      return (
+        <AutoNodeWorkspace
+          isActive={isActive}
+          getCanvasSnapshot={getCanvasSnapshot}
+          onSendToCanvas={handleSendToCanvas}
+        />
+      );
+    }
+    if (page === 'help') {
+      return <HelpWorkspace onNavigate={navigateToPage} />;
+    }
+    return (
+      <NodeChatWorkspace
+        isActive={isActive}
+        onBackToCanvas={() => navigateToPage('canvas')}
+      />
+    );
+  };
+
+  const { current, outgoing, direction, animating } = routeState;
 
   return (
-    <div style={{ width: '100%', height: '100%', position: 'relative' }}>
-      <ProductTabs activeProduct={activePage} onSelectProduct={navigateToPage} />
+    <div className="app-shell">
+      <ProductTabs
+        activeProduct={activePage}
+        onSelectProduct={navigateToPage}
+        theme={theme}
+        onToggleTheme={toggleTheme}
+      />
 
-      {activePage === 'canvas' ? (
-        <ReactFlowProvider>
-          <FlowEditor savedStateRef={canvasStateRef} />
-        </ReactFlowProvider>
-      ) : (
-        <NodeChatWorkspace onBackToCanvas={() => navigateToPage('canvas')} />
-      )}
+      <div className="page-transition-stage">
+        {outgoing && animating && (
+          <div
+            key={outgoing}
+            className={`page-transition-pane page-transition-pane--out-${direction}`}
+            aria-hidden="true"
+          >
+            {renderPage(outgoing, false)}
+          </div>
+        )}
+        <div
+          key={current}
+          className={`page-transition-pane ${
+            animating ? `page-transition-pane--in-${direction}` : ''
+          }`}
+        >
+          {renderPage(current, true)}
+        </div>
+      </div>
     </div>
   );
 }

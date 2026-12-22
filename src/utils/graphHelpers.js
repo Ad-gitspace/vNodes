@@ -211,3 +211,322 @@ export function findPathBFS(sourceId, targetId, edges) {
 
     return null; // No path found
 }
+
+/**
+ * Compute the full set of node IDs to delete atomically.
+ *
+ * Cascade rule:
+ * - If a deleted node has `data.isLocallyMinimized === true`, cascade through
+ *   ALL downstream descendants reachable via outgoing edges (cycle-safe via Set).
+ * - If a deleted node is NOT minimized, keep existing behavior for visible
+ *   children (do not traverse into children where `hidden !== true`); only
+ *   cascade into outgoing children that are already `hidden === true` and
+ *   their downstream subtrees.
+ *
+ * @param {string|string[]} targetNodeIds - Node ID(s) requested for deletion
+ * @param {Array} nodes - Current nodes array
+ * @param {Array} edges - Current edges array
+ * @returns {Set<string>} Set of all node IDs to remove
+ */
+export function getCascadeDeleteIds(targetNodeIds, nodes, edges) {
+    const targets = Array.isArray(targetNodeIds) ? targetNodeIds : [targetNodeIds];
+    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+    const outgoing = new Map();
+
+    for (const edge of edges) {
+        if (!outgoing.has(edge.source)) {
+            outgoing.set(edge.source, []);
+        }
+        outgoing.get(edge.source).push(edge.target);
+    }
+
+    const deleteSet = new Set();
+    const visitedForce = new Set();
+    const queue = [];
+
+    for (const id of targets) {
+        const node = nodeById.get(id);
+        if (!node || deleteSet.has(id)) continue;
+        const forceCascade = Boolean(node.data?.isLocallyMinimized);
+        deleteSet.add(id);
+        if (forceCascade) visitedForce.add(id);
+        queue.push({ id, forceCascade });
+    }
+
+    while (queue.length > 0) {
+        const { id, forceCascade } = queue.shift();
+        const children = outgoing.get(id);
+        if (!children) continue;
+
+        for (const childId of children) {
+            const childNode = nodeById.get(childId);
+            if (!childNode) continue;
+
+            const shouldCascadeChild = forceCascade || childNode.hidden === true;
+            if (!shouldCascadeChild) continue;
+
+            if (!deleteSet.has(childId)) {
+                deleteSet.add(childId);
+                visitedForce.add(childId);
+                queue.push({ id: childId, forceCascade: true });
+            } else if (!visitedForce.has(childId)) {
+                // Node was initially queued as non-minimized target, then reached
+                // again via a minimized/hidden ancestor cascade path.
+                visitedForce.add(childId);
+                queue.push({ id: childId, forceCascade: true });
+            }
+        }
+    }
+
+    return deleteSet;
+}
+
+function safeClone(value) {
+    if (typeof structuredClone === 'function') {
+        try {
+            return structuredClone(value);
+        } catch {
+            // Fall through to JSON clone if value contains non-cloneable fields
+        }
+    }
+    return JSON.parse(JSON.stringify(value));
+}
+
+function getNodeBox(node, fallbackW = 180, fallbackH = 104) {
+    const rawW = node?.measured?.width ?? node?.style?.width ?? node?.width;
+    const rawH = node?.measured?.height ?? node?.style?.height ?? node?.height;
+    const width = Number.isFinite(Number(rawW)) && Number(rawW) > 0 ? Number(rawW) : fallbackW;
+    const height = Number.isFinite(Number(rawH)) && Number(rawH) > 0 ? Number(rawH) : fallbackH;
+    return {
+        x: Number.isFinite(Number(node?.position?.x)) ? Number(node.position.x) : 0,
+        y: Number.isFinite(Number(node?.position?.y)) ? Number(node.position.y) : 0,
+        width,
+        height,
+    };
+}
+
+/**
+ * Pure immutable subtree duplicator shared by Canvas, AutoNode, Node Chat, and v-Ai.
+ * Collects rootNodeIds plus all downstream descendants (cycle-safe), remaps IDs and
+ * internal edges, deep-clones data/style/styleConfig, and shifts the clone cleanly
+ * to avoid overlapping existing visible nodes.
+ */
+export function duplicateSubtree(
+    nodes = [],
+    edges = [],
+    rootNodeIds,
+    {
+        idPrefix = 'node_',
+        gapX = 64,
+        offsetX,
+        offsetY,
+        titleSuffix = '',
+        maxNodes = 1500,
+    } = {}
+) {
+    const nodeById = new Map(nodes.map((n) => [n.id, n]));
+    const rawRoots = Array.isArray(rootNodeIds) ? rootNodeIds : [rootNodeIds];
+    const roots = [];
+    const rootSet = new Set();
+
+    for (const id of rawRoots) {
+        if (!id || rootSet.has(id) || !nodeById.has(id)) continue;
+        rootSet.add(id);
+        roots.push(id);
+    }
+
+    if (roots.length === 0) {
+        return {
+            ok: false,
+            error: 'No valid node(s) found to duplicate.',
+            nextNodes: nodes,
+            nextEdges: edges,
+            clonedNodes: [],
+            clonedEdges: [],
+            idMap: {},
+            rootMap: {},
+        };
+    }
+
+    // Collect roots and all downstream descendants (cycle-safe)
+    const cloneSet = new Set();
+    for (const rootId of roots) {
+        cloneSet.add(rootId);
+        const descendants = getDescendants(rootId, edges);
+        for (const descId of descendants) {
+            if (nodeById.has(descId)) cloneSet.add(descId);
+        }
+    }
+
+    if (cloneSet.size > maxNodes) {
+        return {
+            ok: false,
+            error: `Cannot duplicate ${cloneSet.size} nodes; exceeds safety cap of ${maxNodes}.`,
+            nextNodes: nodes,
+            nextEdges: edges,
+            clonedNodes: [],
+            clonedEdges: [],
+            idMap: {},
+            rootMap: {},
+        };
+    }
+
+    // Compute collision-safe incremental numeric suffix above all existing node IDs
+    let maxNum = 0;
+    const usedIds = new Set();
+    for (const n of nodes) {
+        if (!n?.id) continue;
+        const idStr = String(n.id);
+        usedIds.add(idStr);
+        const match = idStr.match(/^(?:node_)?(\d+)$/);
+        if (match) {
+            maxNum = Math.max(maxNum, parseInt(match[1], 10));
+        }
+    }
+
+    let nextNum = maxNum + 1;
+    const allocId = () => {
+        while (usedIds.has(`${idPrefix}${nextNum}`) || usedIds.has(String(nextNum))) {
+            nextNum += 1;
+        }
+        const candidate = `${idPrefix}${nextNum}`;
+        usedIds.add(candidate);
+        nextNum += 1;
+        return candidate;
+    };
+
+    const originalNodes = nodes.filter((n) => cloneSet.has(n.id));
+    const idMap = {};
+    for (const orig of originalNodes) {
+        idMap[orig.id] = allocId();
+    }
+    const rootMap = {};
+    for (const rootId of roots) {
+        rootMap[rootId] = idMap[rootId];
+    }
+
+    // Compute bounding box of the original subtree
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const orig of originalNodes) {
+        const box = getNodeBox(orig);
+        minX = Math.min(minX, box.x);
+        minY = Math.min(minY, box.y);
+        maxX = Math.max(maxX, box.x + box.width);
+        maxY = Math.max(maxY, box.y + box.height);
+    }
+
+    const boxW = Math.max(0, maxX - minX);
+    const boxH = Math.max(0, maxY - minY);
+    const hasExplicitOffset =
+        (typeof offsetX === 'number' && Number.isFinite(offsetX)) ||
+        (typeof offsetY === 'number' && Number.isFinite(offsetY));
+
+    let dx;
+    let dy;
+    if (hasExplicitOffset) {
+        dx = typeof offsetX === 'number' && Number.isFinite(offsetX) ? offsetX : 0;
+        dy = typeof offsetY === 'number' && Number.isFinite(offsetY) ? offsetY : 0;
+    } else {
+        const safeGap = typeof gapX === 'number' && Number.isFinite(gapX) ? Math.max(24, gapX) : 64;
+        dx = boxW + safeGap;
+        dy = 0;
+
+        // Avoid overlapping any existing visible nodes by jumping past blockers horizontally
+        const existingBoxes = nodes
+            .filter((n) => !n.hidden)
+            .map((n) => getNodeBox(n));
+        for (let attempt = 0; attempt < 200; attempt += 1) {
+            const cMinX = minX + dx;
+            const cMaxX = cMinX + boxW;
+            const cMinY = minY + dy;
+            const cMaxY = cMinY + boxH;
+            let blockerMaxRight = -Infinity;
+            for (const b of existingBoxes) {
+                const overlap =
+                    cMinX < b.x + b.width + 16 &&
+                    cMaxX + 16 > b.x &&
+                    cMinY < b.y + b.height + 16 &&
+                    cMaxY + 16 > b.y;
+                if (overlap) {
+                    blockerMaxRight = Math.max(blockerMaxRight, b.x + b.width);
+                }
+            }
+            if (!Number.isFinite(blockerMaxRight)) break;
+            dx = blockerMaxRight + safeGap - minX;
+        }
+    }
+
+    const clonedNodes = originalNodes.map((orig) => {
+        const newId = idMap[orig.id];
+        const clonedData = safeClone(orig.data || {});
+        clonedData.isGlowing = false;
+        if (titleSuffix && rootSet.has(orig.id) && typeof clonedData.windowLabel === 'string') {
+            clonedData.windowLabel = `${clonedData.windowLabel}${titleSuffix}`;
+        }
+
+        const clonedStyle = orig.style ? safeClone(orig.style) : undefined;
+        const posX = Math.round((Number(orig.position?.x) || 0) + dx);
+        const posY = Math.round((Number(orig.position?.y) || 0) + dy);
+
+        return {
+            ...orig,
+            id: newId,
+            position: { x: posX, y: posY },
+            selected: rootSet.has(orig.id),
+            ...(clonedStyle ? { style: clonedStyle } : {}),
+            data: clonedData,
+        };
+    });
+
+    const usedEdgeIds = new Set(edges.map((e) => e.id));
+    const clonedEdges = [];
+    for (const edge of edges) {
+        if (!cloneSet.has(edge.source) || !cloneSet.has(edge.target)) continue;
+        const newSource = idMap[edge.source];
+        const newTarget = idMap[edge.target];
+        let newEdgeId = `edge_${newSource}_${newTarget}`;
+        if (usedEdgeIds.has(newEdgeId)) {
+            let suffix = 2;
+            while (usedEdgeIds.has(`${newEdgeId}_${suffix}`)) {
+                suffix += 1;
+            }
+            newEdgeId = `${newEdgeId}_${suffix}`;
+        }
+        usedEdgeIds.add(newEdgeId);
+
+        const cleanedClass =
+            typeof edge.className === 'string'
+                ? edge.className
+                      .split(/\s+/)
+                      .filter((c) => c && c !== 'glowing')
+                      .join(' ')
+                : undefined;
+
+        clonedEdges.push({
+            ...edge,
+            id: newEdgeId,
+            source: newSource,
+            target: newTarget,
+            selected: false,
+            ...(cleanedClass !== undefined ? { className: cleanedClass } : {}),
+        });
+    }
+
+    const clearedOriginals = nodes.map((n) => (n.selected ? { ...n, selected: false } : n));
+    const nextNodes = [...clearedOriginals, ...clonedNodes];
+    const nextEdges = [...edges, ...clonedEdges];
+
+    return {
+        ok: true,
+        error: null,
+        nextNodes,
+        nextEdges,
+        clonedNodes,
+        clonedEdges,
+        idMap,
+        rootMap,
+    };
+}

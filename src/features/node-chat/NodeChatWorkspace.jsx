@@ -34,7 +34,12 @@ import ApiKeyModal from './ApiKeyModal';
 import AncestorEditModal from './AncestorEditModal';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { getLayoutedNodes } from '../../utils/layout';
-import { getDescendants, getParentIds } from '../../utils/graphHelpers';
+import { getDescendants, getParentIds, duplicateSubtree } from '../../utils/graphHelpers';
+import {
+  SHARED_REACT_FLOW_PROPS,
+  selectAllVisibleNodes,
+  handleCanvasKeyboardShortcut,
+} from '../../utils/canvasShared';
 import {
   wouldCreateCycle,
   getAncestorContext,
@@ -146,7 +151,13 @@ function NodeChatWorkspaceInner({ isActive, onBackToCanvas }) {
 
   // Workspace UI state
   const [selectedNodeId, setSelectedNodeId] = useState('node_1');
-  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [drawerState, setDrawerState] = useState({
+    phase: 'closed',
+    originRect: null,
+    fromTopBar: true,
+    threadBtnWidth: 86,
+  });
+  const isDrawerOpen = drawerState.phase === 'opening' || drawerState.phase === 'open';
   const [showMemorySettings, setShowMemorySettings] = useState(false);
   const [showMiniMap, setShowMiniMap] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
@@ -162,6 +173,10 @@ function NodeChatWorkspaceInner({ isActive, onBackToCanvas }) {
 
   const reactFlowInstance = useReactFlow();
   const fileInputRef = useRef(null);
+  const threadBtnRef = useRef(null);
+  const restingThreadMetricsRef = useRef(null);
+  const drawerCloseTimerRef = useRef(null);
+  const drawerRafRef = useRef(null);
   const sessionIdRef = useRef(`vnodes_${Date.now()}`);
 
   // Synchronous refs prevent stale closures during streaming & cascade regeneration
@@ -248,17 +263,167 @@ function NodeChatWorkspaceInner({ isActive, onBackToCanvas }) {
     };
   }, [nodes, edges, isAnyStreaming, pushSnapshotNow]);
 
-  // Abort any in-flight OpenRouter requests if user leaves the Node Chat page
-  useEffect(() => {
+  const abortAllStreams = useCallback(() => {
+    cascadeAbortRef.current = true;
     const controllers = abortControllersRef.current;
+    for (const controller of controllers.values()) {
+      controller.abort();
+    }
+    controllers.clear();
+  }, []);
+
+  // Abort any in-flight OpenRouter requests when leaving Node Chat (including
+  // immediately as a tab transition starts) or on unmount.
+  useEffect(() => {
+    if (!isActive) {
+      abortAllStreams();
+    }
+  }, [isActive, abortAllStreams]);
+
+  useEffect(() => {
     return () => {
-      cascadeAbortRef.current = true;
-      for (const controller of controllers.values()) {
-        controller.abort();
-      }
-      controllers.clear();
+      abortAllStreams();
+      clearTimeout(drawerCloseTimerRef.current);
+      if (drawerRafRef.current) cancelAnimationFrame(drawerRafRef.current);
+    };
+  }, [abortAllStreams]);
+
+  const prefersReducedMotion = useCallback(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return false;
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }, []);
+
+  const captureRestingThreadMetrics = useCallback(() => {
+    const btn = threadBtnRef.current;
+    if (!btn) return null;
+    const rect = btn.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+
+    const hudBar = btn.closest('.nc-hud-bar');
+    const isShifted = hudBar?.classList.contains('nc-hud-bar--shifted');
+    if (isShifted) {
+      // Only trust live DOM coords directly when the HUD bar is at its resting position
+      return null;
+    }
+
+    let tx = 0;
+    if (hudBar && typeof window !== 'undefined' && typeof DOMMatrixReadOnly !== 'undefined') {
+      const parsed = new DOMMatrixReadOnly(window.getComputedStyle(hudBar).transform).m41;
+      if (Number.isFinite(parsed)) tx = parsed;
+    }
+    const restingLeft = rect.left - tx;
+    const metrics = {
+      top: rect.top,
+      right: Math.max(0, window.innerWidth - (restingLeft + rect.width)),
+      width: rect.width,
+      height: rect.height,
+    };
+    restingThreadMetricsRef.current = metrics;
+    return {
+      top: metrics.top,
+      left: restingLeft,
+      width: metrics.width,
+      height: metrics.height,
     };
   }, []);
+
+  useEffect(() => {
+    if (drawerState.phase !== 'closed') return;
+    captureRestingThreadMetrics();
+    window.addEventListener('resize', captureRestingThreadMetrics);
+    return () => window.removeEventListener('resize', captureRestingThreadMetrics);
+  }, [drawerState.phase, captureRestingThreadMetrics]);
+
+  const getFallbackThreadRect = useCallback(() => {
+    // 1. Prefer live unshifted button rect when HUD bar is resting
+    const live = captureRestingThreadMetrics();
+    if (live) return live;
+
+    // 2. Use last captured resting right-edge metrics so closing always lands on the rightmost Thread pill
+    const cached = restingThreadMetricsRef.current;
+    if (cached && typeof window !== 'undefined') {
+      return {
+        top: cached.top,
+        left: Math.max(0, window.innerWidth - cached.right - cached.width),
+        width: cached.width,
+        height: cached.height,
+      };
+    }
+
+    // 3. Fallback: remove current HUD bar horizontal translation from button rect
+    const btn = threadBtnRef.current;
+    const rect = btn?.getBoundingClientRect();
+    if (rect && rect.width > 0 && rect.height > 0) {
+      const hudBar = btn.closest('.nc-hud-bar');
+      let tx = 0;
+      if (hudBar && typeof window !== 'undefined' && typeof DOMMatrixReadOnly !== 'undefined') {
+        const parsed = new DOMMatrixReadOnly(window.getComputedStyle(hudBar).transform).m41;
+        if (Number.isFinite(parsed)) tx = parsed;
+      }
+      return {
+        top: rect.top,
+        left: rect.left - tx,
+        width: rect.width,
+        height: rect.height,
+      };
+    }
+
+    return {
+      top: 14,
+      left: typeof window !== 'undefined' ? window.innerWidth - 102 : 800,
+      width: 86,
+      height: 36,
+    };
+  }, [captureRestingThreadMetrics]);
+
+  const openThreadDrawer = useCallback(
+    (rawOriginRect, fromTopBar = false) => {
+      clearTimeout(drawerCloseTimerRef.current);
+      if (drawerRafRef.current) cancelAnimationFrame(drawerRafRef.current);
+
+      const topBarRect = getFallbackThreadRect();
+      const threadBtnWidth = Math.round(topBarRect.width);
+      const originRect = rawOriginRect
+        ? {
+            top: rawOriginRect.top,
+            left: rawOriginRect.left,
+            width: rawOriginRect.width,
+            height: rawOriginRect.height,
+          }
+        : topBarRect;
+
+      if (prefersReducedMotion()) {
+        setDrawerState({ phase: 'open', originRect, fromTopBar, threadBtnWidth });
+        return;
+      }
+
+      setDrawerState({ phase: 'opening', originRect, fromTopBar, threadBtnWidth });
+      drawerRafRef.current = requestAnimationFrame(() => {
+        drawerRafRef.current = requestAnimationFrame(() => {
+          setDrawerState({ phase: 'open', originRect, fromTopBar, threadBtnWidth });
+        });
+      });
+    },
+    [getFallbackThreadRect, prefersReducedMotion]
+  );
+
+  const closeThreadDrawer = useCallback(() => {
+    clearTimeout(drawerCloseTimerRef.current);
+    if (drawerRafRef.current) cancelAnimationFrame(drawerRafRef.current);
+
+    if (prefersReducedMotion()) {
+      setDrawerState((prev) => ({ ...prev, phase: 'closed', originRect: null }));
+      return;
+    }
+
+    // Always contract cleanly back into the top-bar Thread pill rect
+    const originRect = getFallbackThreadRect();
+    const threadBtnWidth = Math.round(originRect.width);
+    setDrawerState({ phase: 'closing', originRect, fromTopBar: true, threadBtnWidth });
+    drawerCloseTimerRef.current = setTimeout(() => {
+      setDrawerState((prev) => ({ ...prev, phase: 'closed', originRect: null }));
+    }, 320);
+  }, [getFallbackThreadRect, prefersReducedMotion]);
 
   // Persist Node Chat graph & preferences to localStorage (never storing API keys)
   useEffect(() => {
@@ -327,24 +492,85 @@ function NodeChatWorkspaceInner({ isActive, onBackToCanvas }) {
     setHistoryTick((t) => t + 1);
   }, [isAnyStreaming, commitNodes, commitEdges]);
 
-  // Keyboard shortcuts for Undo / Redo inside Node Chat
+  // Keyboard shortcuts for Undo / Redo / Select All / Duplicate Subtree inside Node Chat
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (!isActive) return;
-      const tag = document.activeElement?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      const ctrl = e.ctrlKey || e.metaKey;
-      if (ctrl && e.key === 'z' && !e.shiftKey) {
-        e.preventDefault();
-        undo();
-      } else if (ctrl && (e.key === 'y' || (e.key === 'z' && e.shiftKey))) {
-        e.preventDefault();
-        redo();
-      }
+      handleCanvasKeyboardShortcut(e, {
+        isActive,
+        undo,
+        redo,
+        onSelectAll: () => commitNodes(selectAllVisibleNodes),
+        onDuplicate: () => {
+          if (isAnyStreaming) return;
+          const selected = nodesRef.current.filter((n) => n.selected && !n.hidden).map((n) => n.id);
+          const targets = selected.length > 0 ? selected : selectedNodeId ? [selectedNodeId] : [];
+          if (targets.length === 0) return;
+
+          const cleanedSource = nodesRef.current.map((n) => ({
+            ...n,
+            data: {
+              ...n.data,
+              _actions: undefined,
+              _memoryStats: undefined,
+              _autoFocus: false,
+            },
+          }));
+          const res = duplicateSubtree(cleanedSource, edgesRef.current, targets, {
+            idPrefix: 'node_',
+            gapX: 64,
+          });
+          if (!res.ok) {
+            showToast(res.error || 'Could not duplicate branch.', 'warn');
+            return;
+          }
+
+          const clonedIdSet = new Set(res.clonedNodes.map((n) => n.id));
+          const finalNodes = res.nextNodes.map((n) =>
+            clonedIdSet.has(n.id)
+              ? {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    status: 'idle',
+                    error: null,
+                    isStale: false,
+                    _autoFocus: false,
+                    _actions: undefined,
+                    _memoryStats: undefined,
+                  },
+                }
+              : n
+          );
+          clearTimeout(snapshotTimerRef.current);
+          commitNodes(finalNodes);
+          commitEdges(res.nextEdges);
+          const firstNewRoot = res.rootMap[targets[0]];
+          if (firstNewRoot) setSelectedNodeId(firstNewRoot);
+          setTimeout(() => pushSnapshotNow(), 0);
+          showToast(
+            `Duplicated ${res.clonedNodes.length} chat node${res.clonedNodes.length === 1 ? '' : 's'}.`,
+            'info'
+          );
+        },
+        isBlocked: Boolean(showKeyModal || pendingAncestorEdit || showClearConfirm || isAnyStreaming),
+      });
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isActive, undo, redo]);
+  }, [
+    isActive,
+    isAnyStreaming,
+    selectedNodeId,
+    undo,
+    redo,
+    commitNodes,
+    commitEdges,
+    pushSnapshotNow,
+    showToast,
+    showKeyModal,
+    pendingAncestorEdit,
+    showClearConfirm,
+  ]);
 
   // Execute streaming generation for one node using current ancestor DAG memory
   const runNodeGeneration = useCallback(
@@ -1098,9 +1324,9 @@ function NodeChatWorkspaceInner({ isActive, onBackToCanvas }) {
       onStop: stopNodeStream,
       onDelete: deleteChatNode,
       onToggleMinimize: toggleMinimizeNode,
-      onOpenThread: (id) => {
+      onOpenThread: (id, originRect) => {
         setSelectedNodeId(id);
-        setIsDrawerOpen(true);
+        openThreadDrawer(originRect, false);
       },
     }),
     [
@@ -1112,6 +1338,7 @@ function NodeChatWorkspaceInner({ isActive, onBackToCanvas }) {
       stopNodeStream,
       deleteChatNode,
       toggleMinimizeNode,
+      openThreadDrawer,
     ]
   );
 
@@ -1229,9 +1456,12 @@ function NodeChatWorkspaceInner({ isActive, onBackToCanvas }) {
   };
 
   return (
-    <div className="nc-workspace">
-      {/* Top-Right HUD Controls */}
-      <div className="nc-hud-bar">
+    <div
+      className="nc-workspace"
+      style={{ '--nc-thread-btn-width': `${drawerState.threadBtnWidth}px` }}
+    >
+      {/* Top-Right HUD Controls — shifts left in sync with Thread morph */}
+      <div className={`nc-hud-bar ${isDrawerOpen ? 'nc-hud-bar--shifted' : ''}`}>
         {/* Model Picker */}
         <div className="nc-hud-pill">
           <span className="nc-hud-label">Model</span>
@@ -1335,12 +1565,15 @@ function NodeChatWorkspaceInner({ isActive, onBackToCanvas }) {
           </span>
         </button>
 
-        {/* Toggle Thread Drawer */}
+        {/* Toggle Thread Drawer (morph shell takes over while opening/open/closing) */}
         <button
+          ref={threadBtnRef}
           type="button"
-          className={`nc-hud-pill nc-hud-btn ${isDrawerOpen ? 'active' : ''}`}
-          onClick={() => setIsDrawerOpen((v) => !v)}
-          title="Toggle Branch Thread side drawer"
+          className={`nc-hud-pill nc-hud-btn nc-thread-trigger ${drawerState.phase !== 'closed' ? 'nc-thread-trigger--hidden' : ''}`}
+          onClick={() => openThreadDrawer(threadBtnRef.current?.getBoundingClientRect(), true)}
+          tabIndex={drawerState.phase !== 'closed' ? -1 : 0}
+          aria-hidden={drawerState.phase !== 'closed'}
+          title="Open Branch Thread side drawer"
         >
           <PanelRight size={13} />
           <span>Thread</span>
@@ -1349,7 +1582,7 @@ function NodeChatWorkspaceInner({ isActive, onBackToCanvas }) {
 
       {/* Memory Settings Popover */}
       {showMemorySettings && (
-        <div className="nc-memory-popover">
+        <div className={`nc-memory-popover ${isDrawerOpen ? 'nc-memory-popover--shifted' : ''}`}>
           <div className="nc-memory-popover-head">
             <span>API Memory Management</span>
             <button
@@ -1553,33 +1786,21 @@ function NodeChatWorkspaceInner({ isActive, onBackToCanvas }) {
             fitView
             fitViewOptions={{ padding: 0.35, minZoom: 0.2, maxZoom: 1 }}
             defaultEdgeOptions={{
-              style: { stroke: 'rgba(80,160,255,0.65)', strokeWidth: 2 },
+              style: { stroke: 'var(--vnodes-edge)', strokeWidth: 2 },
               type: 'default',
               pathOptions: { curvature: 0.45 },
             }}
-            deleteKeyCode={['Delete']}
             minZoom={0.15}
             maxZoom={3}
-            panOnDrag={[1, 2]}
-            selectionOnDrag={true}
             nodeDragThreshold={2}
+            {...SHARED_REACT_FLOW_PROPS}
           >
-            <Background variant="dots" gap={20} size={1} color="rgba(255,255,255,0.26)" />
-            <Controls
-              showInteractive={false}
-              style={{
-                background: 'rgba(0,0,0,0.85)',
-                border: '1px solid rgba(255,255,255,0.18)',
-              }}
-            />
+            <Background variant="dots" gap={20} size={1} color="var(--vnodes-dot-color)" />
+            <Controls showInteractive={false} />
             {showMiniMap && (
               <MiniMap
-                nodeColor="#7cc0ff"
-                maskColor="rgba(0,0,0,0.6)"
-                style={{
-                  background: 'rgba(8,8,10,0.9)',
-                  border: '1px solid rgba(255,255,255,0.18)',
-                }}
+                nodeColor="var(--vnodes-accent)"
+                maskColor="var(--vnodes-minimap-mask)"
               />
             )}
           </ReactFlow>
@@ -1605,7 +1826,9 @@ function NodeChatWorkspaceInner({ isActive, onBackToCanvas }) {
         </div>
 
         <ThreadDrawer
-          isOpen={isDrawerOpen}
+          phase={drawerState.phase}
+          originRect={drawerState.originRect}
+          showPillGhost={drawerState.fromTopBar}
           selectedNode={selectedNode}
           threadNodes={threadNodes}
           memoryStats={selectedMemoryStats}
@@ -1623,7 +1846,7 @@ function NodeChatWorkspaceInner({ isActive, onBackToCanvas }) {
             }
           }}
           onSendExtend={(parentId, text) => extendFromNode(parentId, text, true)}
-          onClose={() => setIsDrawerOpen(false)}
+          onClose={closeThreadDrawer}
         />
       </div>
 
